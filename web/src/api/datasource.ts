@@ -167,7 +167,7 @@ export const queryAPI = {
    * @param onDownloadProgress - 下载进度回调
    */
   exportCSV: (data: { datasource_id: number; sql: string; database?: string; max_rows?: number }, onDownloadProgress?: (event: AxiosProgressEvent) => void) =>
-    api.post('/query/export', data, { responseType: 'blob', timeout: 120000, onDownloadProgress }),
+    api.post('/query/export', data, { responseType: 'blob', timeout: 1800000, onDownloadProgress }),
   /**
    * 分页查询查询历史记录，支持领域、数据源、状态、时间范围等过滤。
    * @param params - 查询参数
