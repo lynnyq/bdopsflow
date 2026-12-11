@@ -139,18 +139,18 @@ func (d *RqliteDriver) Query(ctx context.Context, query string, args ...interfac
 
 	slog.Debug("rqlite executing query", "sql_preview", truncateSQL(query, 200))
 
-	var qr rqlite.QueryResult
-	var err error
+	stmt := rqlite.ParameterizedStatement{Query: normalizeSQL(query)}
 	if len(args) > 0 {
-		qr, err = d.conn.QueryOneParameterizedContext(ctx, rqlite.ParameterizedStatement{
-			Query:     query,
-			Arguments: args,
-		})
-	} else {
-		qr, err = d.conn.QueryOneParameterizedContext(ctx, rqlite.ParameterizedStatement{
-			Query: query,
-		})
+		stmt.Arguments = args
 	}
+
+	// rqlite 的读取接口（/db/query）只接受读语句，写入语句（INSERT/UPDATE/DELETE 等）
+	// 必须走写入接口（/db/execute），否则会返回 read-only 相关错误。
+	if !isRqliteReadStatement(stmt.Query) {
+		return d.execWrite(ctx, stmt)
+	}
+
+	qr, err := d.conn.QueryOneParameterizedContext(ctx, stmt)
 	if err != nil {
 		slog.Error("rqlite query execution failed", "sql_preview", truncateSQL(query, 200), "error", err)
 		return nil, ClassifyError(err, "rqlite")
@@ -177,6 +177,68 @@ func (d *RqliteDriver) Query(ctx context.Context, query string, args ...interfac
 		Rows:     resultRows,
 		RowCount: int64(len(resultRows)),
 	}), nil
+}
+
+// execWrite 通过 rqlite 写入接口（/db/execute）执行 DML/DDL 语句。
+// 写入语句没有结果集，因此返回的 QueryResult 只带影响行数（RowCount）。
+func (d *RqliteDriver) execWrite(ctx context.Context, stmt rqlite.ParameterizedStatement) (*QueryResult, error) {
+	wr, err := d.conn.WriteOneParameterizedContext(ctx, stmt)
+	if err != nil {
+		slog.Error("rqlite write execution failed", "sql_preview", truncateSQL(stmt.Query, 200), "error", err)
+		return nil, ClassifyError(err, "rqlite")
+	}
+	if wr.Err != nil {
+		slog.Error("rqlite write result error", "sql_preview", truncateSQL(stmt.Query, 200), "error", wr.Err)
+		return nil, ClassifyError(wr.Err, "rqlite")
+	}
+
+	slog.Debug("rqlite write executed", "sql_preview", truncateSQL(stmt.Query, 200), "rows_affected", wr.RowsAffected)
+	return NormalizeQueryResult(&QueryResult{RowCount: wr.RowsAffected}), nil
+}
+
+// isRqliteReadStatement 判断 SQL 是否为只读语句，用于区分 rqlite 的读写接口。
+// 除 SELECT/WITH/PRAGMA/EXPLAIN/SHOW 等只读语句外，其余语句（INSERT/UPDATE/DELETE/DDL 等）
+// 均按写入语句处理，避免写入语句误发到只读接口导致报错。
+func isRqliteReadStatement(sql string) bool {
+	trimmed := skipLeadingSQLComments(strings.TrimSpace(sql))
+	if trimmed == "" {
+		return false
+	}
+
+	keyword := trimmed
+	if idx := strings.IndexAny(keyword, " \t\r\n("); idx > 0 {
+		keyword = keyword[:idx]
+	}
+
+	switch strings.ToUpper(keyword) {
+	case "SELECT", "WITH", "PRAGMA", "EXPLAIN", "SHOW", "DESCRIBE", "DESC", "VALUES":
+		return true
+	default:
+		return false
+	}
+}
+
+// skipLeadingSQLComments 跳过 SQL 开头的空白与注释（-- 行注释、/* */ 块注释），
+// 便于后续按首个关键字判断语句类型。
+func skipLeadingSQLComments(sql string) string {
+	for {
+		switch {
+		case strings.HasPrefix(sql, "--"):
+			idx := strings.IndexByte(sql, '\n')
+			if idx < 0 {
+				return ""
+			}
+			sql = strings.TrimSpace(sql[idx+1:])
+		case strings.HasPrefix(sql, "/*"):
+			idx := strings.Index(sql, "*/")
+			if idx < 0 {
+				return ""
+			}
+			sql = strings.TrimSpace(sql[idx+2:])
+		default:
+			return sql
+		}
+	}
 }
 
 func (d *RqliteDriver) GetDatabases(ctx context.Context) ([]string, error) {
