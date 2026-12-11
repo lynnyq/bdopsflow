@@ -178,6 +178,29 @@ func NewApp(cfg *config.Config) *App {
 
 	middleware.InitJWT(cfg.JWTSecret, cfg.JWTExpiry, cfg.JWTRefreshExpiry)
 
+	// RSA 密钥对自动生成：当配置未指定时自动生成并写回配置文件
+	if cfg.RSAPublicKey == "" {
+		slog.Warn("RSA 公钥未配置，正在自动生成密钥对...")
+		pubKeyB64, privKeyB64, genErr := rsautil.GenerateKeyPair()
+		if genErr != nil {
+			slog.Error("自动生成 RSA 密钥对失败", "error", genErr)
+			os.Exit(1)
+		}
+		cfg.RSAPublicKey = pubKeyB64
+		cfg.RSAPrivateKey = privKeyB64
+		slog.Info("RSA 密钥对已自动生成")
+		// 尝试持久化到配置文件
+		if cfg.ConfigFile != "" {
+			if persistErr := persistRSAKeysToConfig(cfg.ConfigFile, pubKeyB64, privKeyB64); persistErr != nil {
+				slog.Warn("RSA 密钥对写回配置文件失败（不影响本次启动），请手动将密钥对写入 config.yaml 的 rsa 节", "error", persistErr)
+			} else {
+				slog.Info("RSA 密钥对已自动写入配置文件", "file", cfg.ConfigFile)
+			}
+		} else {
+			slog.Warn("未找到配置文件，RSA 密钥对仅在本次启动有效，请配置密钥对后重启")
+		}
+	}
+
 	rsaUtil, err := rsautil.NewFromConfig(cfg.RSAPublicKey, cfg.RSAPrivateKey)
 	if err != nil {
 		slog.Error("failed to initialize RSA", "error", err)
@@ -777,6 +800,69 @@ func runKeygen() {
 	fmt.Println("rsa:")
 	fmt.Printf("  public_key: \"%s\"\n", publicKeyB64)
 	fmt.Printf("  private_key: \"%s\"\n", privateKeyB64)
+}
+
+// persistRSAKeysToConfig 将自动生成的 RSA 密钥对写回配置文件，保留原有注释和格式
+func persistRSAKeysToConfig(configFile, pubKeyB64, privKeyB64 string) error {
+	data, err := os.ReadFile(configFile)
+	if err != nil {
+		return fmt.Errorf("读取配置文件失败: %w", err)
+	}
+
+	content := string(data)
+	lines := strings.Split(content, "\n")
+
+	// 找到 rsa: 节的起始位置和结束位置
+	rsaStart := -1
+	rsaEnd := -1
+	for i, line := range lines {
+		// 匹配顶级的 rsa: 节（无前导空格）
+		if rsaStart == -1 && strings.HasPrefix(line, "rsa:") {
+			rsaStart = i
+			continue
+		}
+		if rsaStart != -1 && rsaEnd == -1 {
+			// 遇到顶级 key（无前导空格）则 rsa 节结束
+			trimmed := strings.TrimLeft(line, " \t")
+			if trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && !strings.HasPrefix(trimmed, "#") {
+				rsaEnd = i
+				break
+			}
+		}
+	}
+	if rsaStart != -1 && rsaEnd == -1 {
+		rsaEnd = len(lines)
+	}
+
+	if rsaStart == -1 {
+		// 没有 rsa 节，在文件末尾追加
+		content = strings.TrimRight(content, "\n") + "\n\nrsa:\n  public_key: \"" + pubKeyB64 + "\"\n  private_key: \"" + privKeyB64 + "\"\n"
+	} else {
+		// 在 rsa 节范围内精确替换
+		updatedLines := make([]string, 0, len(lines))
+		updatedLines = append(updatedLines, lines[:rsaStart]...)
+		for i := rsaStart; i < rsaEnd; i++ {
+			line := lines[i]
+			if strings.Contains(line, "public_key:") {
+				// 保留缩进和 key 名，只替换值
+				indentIdx := strings.Index(line, "public_key:")
+				updatedLines = append(updatedLines, line[:indentIdx]+"public_key: \""+pubKeyB64+"\"")
+			} else if strings.Contains(line, "private_key:") {
+				indentIdx := strings.Index(line, "private_key:")
+				updatedLines = append(updatedLines, line[:indentIdx]+"private_key: \""+privKeyB64+"\"")
+			} else {
+				updatedLines = append(updatedLines, line)
+			}
+		}
+		updatedLines = append(updatedLines, lines[rsaEnd:]...)
+		content = strings.Join(updatedLines, "\n")
+	}
+
+	if err := os.WriteFile(configFile, []byte(content), 0600); err != nil {
+		return fmt.Errorf("写入配置文件失败: %w", err)
+	}
+
+	return nil
 }
 
 func runEncryptPassword() {

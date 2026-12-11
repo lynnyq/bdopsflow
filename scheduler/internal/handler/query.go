@@ -136,6 +136,11 @@ func (h *QueryHandler) Execute(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
+	// 按当前领域隔离：不能查询其他领域的数据源
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return
+	}
 
 	// 设置审计日志上下文：记录查询的目标数据源、数据库和 SQL 预览，
 	// 便于审计时追踪“谁在哪个数据源上执行了什么 SQL”。
@@ -370,6 +375,11 @@ func (h *QueryHandler) GetMetadata(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
+	// 按当前领域隔离：不能访问其他领域的数据源元数据
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return
+	}
 
 	// 直接从 configService 读取，确保配置修改后立即生效
 	metadataTimeout := h.configService.GetInt("datasource.metadata_timeout")
@@ -568,6 +578,11 @@ func (h *QueryHandler) ExportCSV(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
+	// 按当前领域隔离：不能导出其他领域的数据源
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return
+	}
 
 	if !h.isSelectOnly(req.SQL, ds.AllowWriteSQL, ds.Type) {
 		Fail(c, CodeQueryConnectFailed, "仅允许执行SELECT查询，DML/DDL操作需要数据源管理员启用写入权限")
@@ -647,31 +662,8 @@ func (h *QueryHandler) ExportCSV(c *gin.Context) {
 }
 
 func (h *QueryHandler) GetHistory(c *gin.Context) {
-	domainID, _ := c.Get("current_domain_id")
-	role, _ := c.Get("role")
-
-	var userRole string
-	if v, ok := role.(string); ok {
-		userRole = v
-	}
-
-	var currentDomainID int64
-	if v, ok := domainID.(int64); ok {
-		currentDomainID = v
-	}
-
-	var queryDomainID int64
-	if userRole == "system_admin" || userRole == "admin" {
-		if d := c.Query("domain_id"); d != "" {
-			if parsed, err := strconv.ParseInt(d, 10, 64); err != nil {
-				slog.Warn("invalid domain_id parameter", "value", d, "error", err)
-			} else {
-				queryDomainID = parsed
-			}
-		}
-	} else {
-		queryDomainID = currentDomainID
-	}
+	// 按当前领域隔离：所有角色（含系统管理员）只查询当前领域的查询历史
+	queryDomainID := currentDomainID(c)
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -725,7 +717,7 @@ func (h *QueryHandler) DeleteQueryHistory(c *gin.Context) {
 		return
 	}
 
-	if err := h.dsService.DeleteQueryHistory(c.Request.Context(), id); err != nil {
+	if err := h.dsService.DeleteQueryHistory(c.Request.Context(), id, currentDomainID(c)); err != nil {
 		Fail(c, CodeQueryHistoryNotFound, "删除查询历史失败")
 		return
 	}
@@ -751,7 +743,7 @@ func (h *QueryHandler) BatchDeleteQueryHistory(c *gin.Context) {
 		return
 	}
 
-	if err := h.dsService.BatchDeleteQueryHistory(c.Request.Context(), req.IDs); err != nil {
+	if err := h.dsService.BatchDeleteQueryHistory(c.Request.Context(), req.IDs, currentDomainID(c)); err != nil {
 		Fail(c, CodeSavedSQLNotFound, "批量删除查询历史失败")
 		return
 	}
@@ -801,6 +793,12 @@ func (h *QueryHandler) SaveSQL(c *gin.Context) {
 		saveDomainID = v
 	}
 
+	// 按当前领域隔离：已保存 SQL 只能关联当前领域的数据源
+	if ds, dsErr := h.dsService.GetByID(c.Request.Context(), req.DatasourceID); dsErr != nil || (saveDomainID > 0 && ds.DomainID != saveDomainID) {
+		NotFound(c, "数据源不存在")
+		return
+	}
+
 	saved := &model.SavedSQL{
 		Name: req.Name, DatasourceID: req.DatasourceID,
 		Database: req.Database,
@@ -823,36 +821,13 @@ func (h *QueryHandler) SaveSQL(c *gin.Context) {
 }
 
 func (h *QueryHandler) ListSavedSQL(c *gin.Context) {
-	domainID, _ := c.Get("current_domain_id")
+	// 按当前领域隔离：所有角色（含系统管理员）只查询当前领域的已保存 SQL
+	queryDomainID := currentDomainID(c)
+
 	userID, _ := c.Get("user_id")
-	role, _ := c.Get("role")
-
-	var userRole string
-	if v, ok := role.(string); ok {
-		userRole = v
-	}
-
-	var currentDomainID int64
-	if v, ok := domainID.(int64); ok {
-		currentDomainID = v
-	}
-
 	var listUID int64
 	if v, ok := userID.(int64); ok {
 		listUID = v
-	}
-
-	var queryDomainID int64
-	if userRole == "system_admin" || userRole == "admin" {
-		if d := c.Query("domain_id"); d != "" {
-			if parsed, err := strconv.ParseInt(d, 10, 64); err != nil {
-				slog.Warn("invalid domain_id parameter", "value", d, "error", err)
-			} else {
-				queryDomainID = parsed
-			}
-		}
-	} else {
-		queryDomainID = currentDomainID
 	}
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -910,6 +885,12 @@ func (h *QueryHandler) UpdateSavedSQL(c *gin.Context) {
 		updateUID = v
 	}
 
+	// 按当前领域隔离：已保存 SQL 只能关联当前领域的数据源
+	if ds, dsErr := h.dsService.GetByID(c.Request.Context(), req.DatasourceID); dsErr != nil || (currentDomainID(c) > 0 && ds.DomainID != currentDomainID(c)) {
+		NotFound(c, "数据源不存在")
+		return
+	}
+
 	saved := &model.SavedSQL{
 		Name:         req.Name,
 		DatasourceID: req.DatasourceID,
@@ -920,7 +901,7 @@ func (h *QueryHandler) UpdateSavedSQL(c *gin.Context) {
 		IsPublic:     isPublic,
 	}
 
-	if err := h.dsService.UpdateSavedSQL(c.Request.Context(), id, saved); err != nil {
+	if err := h.dsService.UpdateSavedSQL(c.Request.Context(), id, saved, currentDomainID(c)); err != nil {
 		Fail(c, CodeSavedSQLNotFound, "更新SQL记录失败")
 		return
 	}
@@ -940,7 +921,7 @@ func (h *QueryHandler) DeleteSavedSQL(c *gin.Context) {
 		return
 	}
 
-	if err := h.dsService.DeleteSavedSQL(c.Request.Context(), id); err != nil {
+	if err := h.dsService.DeleteSavedSQL(c.Request.Context(), id, currentDomainID(c)); err != nil {
 		Fail(c, CodeQueryError, "删除SQL记录失败")
 		return
 	}
@@ -949,6 +930,19 @@ func (h *QueryHandler) DeleteSavedSQL(c *gin.Context) {
 	c.Set("audit_resource_id", strconv.FormatInt(id, 10))
 
 	Success(c, nil)
+}
+
+// queryInCurrentDomain 校验查询所用数据源是否属于当前领域。
+func (h *QueryHandler) queryInCurrentDomain(c *gin.Context, q *RunningQuery) bool {
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		return true
+	}
+	ds, err := h.dsService.GetByID(c.Request.Context(), q.DatasourceID)
+	if err != nil {
+		return false
+	}
+	return ds.DomainID == domainID
 }
 
 func (h *QueryHandler) GetResult(c *gin.Context) {
@@ -960,6 +954,11 @@ func (h *QueryHandler) GetResult(c *gin.Context) {
 
 	q, ok := h.registry.Get(queryID)
 	if !ok {
+		NotFound(c, "查询不存在或已过期")
+		return
+	}
+	// 按当前领域隔离：不能查看其他领域数据源的查询结果
+	if !h.queryInCurrentDomain(c, q) {
 		NotFound(c, "查询不存在或已过期")
 		return
 	}
@@ -1007,7 +1006,7 @@ func (h *QueryHandler) StreamResult(c *gin.Context) {
 
 	// 先检查查询是否已经完成
 	q, ok := h.registry.Get(queryID)
-	if !ok {
+	if !ok || !h.queryInCurrentDomain(c, q) {
 		c.SSEvent("error", gin.H{"query_id": queryID, "error": "查询不存在或已过期"})
 		c.Writer.Flush()
 		return
@@ -1097,13 +1096,18 @@ func (h *QueryHandler) Cancel(c *gin.Context) {
 		return
 	}
 
+	q, ok := h.registry.Get(queryID)
+	if !ok {
+		Fail(c, CodeQueryError, "查询不存在或已过期")
+		return
+	}
+	// 按当前领域隔离：不能取消其他领域数据源的查询
+	if !h.queryInCurrentDomain(c, q) {
+		Fail(c, CodeQueryError, "查询不存在或已过期")
+		return
+	}
 	cancelled := h.registry.Cancel(queryID)
 	if !cancelled {
-		q, ok := h.registry.Get(queryID)
-		if !ok {
-			Fail(c, CodeQueryError, "查询不存在或已过期")
-			return
-		}
 		if q.Status == QueryStatusCompleted {
 			Fail(c, CodeQueryError, "查询已完成，无法取消")
 			return
@@ -1138,6 +1142,11 @@ func (h *QueryHandler) GetPoolStats(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), dsID)
 	if err != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	// 按当前领域隔离：不能查看其他领域数据源的连接池
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -1196,6 +1205,11 @@ func (h *QueryHandler) ClearCache(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), dsID)
 	if err != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	// 按当前领域隔离：不能清除其他领域数据源的缓存
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}

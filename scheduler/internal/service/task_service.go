@@ -108,15 +108,12 @@ func (s *SchedulerService) ListTasksWithFilter(ctx context.Context, filter model
 		filter.Page = 1
 	}
 
-	isSystemAdmin := filter.Role == "system_admin" || filter.Role == "admin"
-
 	var whereParts []string
 	var args []interface{}
 
-	if !isSystemAdmin {
-		whereParts = append(whereParts, "t.domain_id = ?")
-		args = append(args, filter.DomainID)
-	}
+	// 所有角色（含系统管理员）都只展示当前领域的任务
+	whereParts = append(whereParts, "t.domain_id = ?")
+	args = append(args, filter.DomainID)
 
 	if filter.CreatedBy > 0 {
 		whereParts = append(whereParts, "t.created_by = ?")

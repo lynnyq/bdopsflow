@@ -5,6 +5,12 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 # 确保 GOPATH/bin 在 PATH 中
 export PATH := $(GOPATH_BIN):$(PATH)
 
+# 本机内网 IP，用于 run-dev 输出远程访问地址（获取失败时回退 localhost）
+HOST_IP := $(shell hostname -I 2>/dev/null | awk '{print $$1}')
+ifeq ($(HOST_IP),)
+HOST_IP := localhost
+endif
+
 # 安装 protobuf 相关工具
 install-tools:
 	@echo "Installing protobuf tools..."
@@ -113,15 +119,20 @@ run-dev: setup-config
 	@echo "Starting Executor in background..."
 	@cd executor && nohup ./bin/executor > ../logs/executor.log 2>&1 &
 	@echo "Starting Web Frontend..."
-	@cd web && npx vite --host > ../logs/web.log 2>&1 &
+	@cd web && npx vite --host 0.0.0.0 > ../logs/web.log 2>&1 &
 	@sleep 2
 	@echo ""
 	@echo "=== BDopsFlow Development Mode Started ==="
 	@echo ""
-	@echo "Services:"
+	@echo "Services (remote access):"
+	@echo "  - Frontend: http://$(HOST_IP):3000"
+	@echo "  - Scheduler HTTP API: http://$(HOST_IP):8080"
+	@echo "  - Scheduler gRPC: $(HOST_IP):50051"
+	@echo ""
+	@echo "Services (local):"
+	@echo "  - Frontend: http://localhost:3000"
 	@echo "  - Scheduler HTTP API: http://localhost:8080"
 	@echo "  - Scheduler gRPC: localhost:50051"
-	@echo "  - Frontend: http://localhost:3000"
 	@echo ""
 	@echo "Configuration:"
 	@echo "  - Scheduler: scheduler/config.yaml"

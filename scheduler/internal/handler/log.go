@@ -349,7 +349,6 @@ func (h *LogHandler) CleanExecutions(c *gin.Context) {
 		uid = v
 	}
 
-	_ = dID
 	_ = role
 	_ = uid
 
@@ -359,6 +358,7 @@ func (h *LogHandler) CleanExecutions(c *gin.Context) {
 		TimeTo:        timeTo,
 		TaskName:      req.TaskName,
 		ExecutorName:  req.ExecutorName,
+		DomainID:      dID,
 	}
 
 	slog.Info("LogHandler.CleanExecutions: start",
@@ -442,12 +442,21 @@ func (h *LogHandler) CleanTaskLogs(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
 
+	// 按当前领域隔离：只清理当前领域任务的过程日志
+	var dID int64
+	if v, ok := c.Get("current_domain_id"); ok {
+		if id, typeOk := v.(int64); typeOk {
+			dID = id
+		}
+	}
+
 	filter := service.TaskLogCleanupFilter{
 		RetentionDays: retentionDays,
 		TimeFrom:      timeFrom,
 		TimeTo:        timeTo,
 		TaskName:      req.TaskName,
 		ExecutorName:  req.ExecutorName,
+		DomainID:      dID,
 	}
 
 	slog.Info("LogHandler.CleanTaskLogs: start",

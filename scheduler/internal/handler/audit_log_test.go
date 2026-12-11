@@ -14,12 +14,12 @@ import (
 
 // mockSysconfigService 实现 sysconfigService 接口用于测试
 type mockSysconfigService struct {
-	setErr     error
-	setCalled  bool
-	setKey     string
-	setValue   string
-	setUID     int64
-	getIntVal  int
+	setErr    error
+	setCalled bool
+	setKey    string
+	setValue  string
+	setUID    int64
+	getIntVal int
 }
 
 func (m *mockSysconfigService) Set(ctx context.Context, key, value string, changedBy int64) error {

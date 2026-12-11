@@ -199,7 +199,7 @@ func (s *AuthService) CreateUser(ctx context.Context, username, realName, phone,
 // GetRoleIDByCode 根据角色 code 查询角色 ID，未找到返回 0
 func (s *AuthService) GetRoleIDByCode(ctx context.Context, code string) (int64, error) {
 	stmt := rqlite.ParameterizedStatement{
-		Query: "SELECT id FROM bdopsflow_roles WHERE code = ? LIMIT 1",
+		Query:     "SELECT id FROM bdopsflow_roles WHERE code = ? AND domain_id IS NULL LIMIT 1",
 		Arguments: []interface{}{code},
 	}
 	qr, err := s.db.QueryOneParameterized(stmt)

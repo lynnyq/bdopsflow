@@ -15,7 +15,7 @@ import (
 // === NewProtoFileHandler 测试 ===
 
 func TestNewProtoFileHandler(t *testing.T) {
-	h := NewProtoFileHandler(nil, nil, nil, nil)
+	h := NewProtoFileHandler(nil, nil, nil)
 	if h == nil {
 		t.Fatal("expected non-nil handler")
 	}
@@ -61,16 +61,16 @@ func TestJsonMarshal(t *testing.T) {
 func TestProtoFileToMap(t *testing.T) {
 	now := time.Now()
 	pf := &model.ProtoFile{
-		ID:           1,
-		Name:         "test.proto",
-		Content:      "syntax = \"proto3\";",
-		FileHash:     "abc123",
-		ParsedResult: "{}",
-		Dependencies: "[]",
-		CreatedBy:    1,
+		ID:            1,
+		Name:          "test.proto",
+		Content:       "syntax = \"proto3\";",
+		FileHash:      "abc123",
+		ParsedResult:  "{}",
+		Dependencies:  "[]",
+		CreatedBy:     1,
 		CreatedByName: "admin",
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 
 	m := protoFileToMap(pf)

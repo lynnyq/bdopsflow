@@ -7,8 +7,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lynnyq/bdopsflow/scheduler/internal/wecom"
 	sysconfig "github.com/lynnyq/bdopsflow/scheduler/internal/system_config"
+	"github.com/lynnyq/bdopsflow/scheduler/internal/wecom"
 )
 
 type WeComHandler struct {
@@ -53,14 +53,14 @@ type SendAppMsgRequest struct {
 }
 
 type SendImageMsgRequest struct {
-	GroupID       string `json:"group_id"`
-	ImageBase64   string `json:"image_base64"`
+	GroupID     string `json:"group_id"`
+	ImageBase64 string `json:"image_base64"`
 }
 
 type SendTextPeopleMsgRequest struct {
-	GroupID      string `json:"group_id"`
-	Msg          string `json:"msg"`
-	PhoneNumber  string `json:"phone_number"`
+	GroupID     string `json:"group_id"`
+	Msg         string `json:"msg"`
+	PhoneNumber string `json:"phone_number"`
 }
 
 type SendChatMsgRequest struct {
@@ -78,11 +78,11 @@ type GetChatGroupInfoRequest struct {
 }
 
 type UpdateChatGroupRequest struct {
-	ChatID        string   `json:"chat_id"`
-	OwnerID       string   `json:"owner_id"`
-	AddUserList   []string `json:"add_user_list"`
-	DelUserList   []string `json:"del_user_list"`
-	ChatName      string   `json:"chat_name"`
+	ChatID      string   `json:"chat_id"`
+	OwnerID     string   `json:"owner_id"`
+	AddUserList []string `json:"add_user_list"`
+	DelUserList []string `json:"del_user_list"`
+	ChatName    string   `json:"chat_name"`
 }
 
 func (h *WeComHandler) SendWeComMessage(c *gin.Context) {

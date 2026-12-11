@@ -50,6 +50,15 @@ func (h *WebhookHandler) Create(c *gin.Context) {
 		isEnabled = *req.IsEnabled
 	}
 
+	// 按当前领域隔离：Webhook 只能创建到当前领域
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		domainID = req.DomainID
+	}
+	if domainID <= 0 {
+		domainID = 1
+	}
+
 	userID, _ := c.Get("user_id")
 	var createdBy *int64
 	if uid, ok := userID.(int64); ok {
@@ -62,7 +71,7 @@ func (h *WebhookHandler) Create(c *gin.Context) {
 		Method:      req.Method,
 		Headers:     req.Headers,
 		Secret:      req.Secret,
-		DomainID:    req.DomainID,
+		DomainID:    domainID,
 		IsEnabled:   isEnabled,
 		Description: req.Description,
 		CreatedBy:   createdBy,
@@ -80,15 +89,16 @@ func (h *WebhookHandler) Create(c *gin.Context) {
 }
 
 func (h *WebhookHandler) List(c *gin.Context) {
-	domainIDStr := c.Query("domain_id")
-
-	var domainID int64
-	if domainIDStr != "" {
-		var err error
-		domainID, err = strconv.ParseInt(domainIDStr, 10, 64)
-		if err != nil {
-			BadRequest(c, "domain_id格式错误")
-			return
+	// 按当前领域隔离：始终使用 JWT 中的当前领域，忽略显式传入的 domain_id
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		if domainIDStr := c.Query("domain_id"); domainIDStr != "" {
+			var err error
+			domainID, err = strconv.ParseInt(domainIDStr, 10, 64)
+			if err != nil {
+				BadRequest(c, "domain_id格式错误")
+				return
+			}
 		}
 	}
 
@@ -156,18 +166,27 @@ func (h *WebhookHandler) Update(c *gin.Context) {
 		isEnabled = *req.IsEnabled
 	}
 
+	// 按当前领域隔离：更新时强制归属当前领域，禁止迁移到其他领域
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		domainID = req.DomainID
+	}
+	if domainID <= 0 {
+		domainID = 1
+	}
+
 	webhook := &model.Webhook{
 		Name:        req.Name,
 		URL:         req.URL,
 		Method:      req.Method,
 		Headers:     req.Headers,
 		Secret:      req.Secret,
-		DomainID:    req.DomainID,
+		DomainID:    domainID,
 		IsEnabled:   isEnabled,
 		Description: req.Description,
 	}
 
-	if err := h.webhookSvc.Update(c.Request.Context(), id, webhook); err != nil {
+	if err := h.webhookSvc.Update(c.Request.Context(), id, webhook, currentDomainID(c)); err != nil {
 		slog.Error("WebhookHandler.Update: failed to update webhook", "error", err, "id", id)
 		if err.Error() == "webhook not found" {
 			NotFound(c, "Webhook不存在")
@@ -191,7 +210,7 @@ func (h *WebhookHandler) Delete(c *gin.Context) {
 
 	slog.Debug("WebhookHandler.Delete: entering", "module", "handler_webhook", "id", id)
 
-	if err := h.webhookSvc.Delete(c.Request.Context(), id); err != nil {
+	if err := h.webhookSvc.Delete(c.Request.Context(), id, currentDomainID(c)); err != nil {
 		slog.Error("WebhookHandler.Delete: failed to delete webhook", "error", err, "id", id)
 		if err.Error() == "webhook not found" {
 			NotFound(c, "Webhook不存在")
@@ -215,7 +234,7 @@ func (h *WebhookHandler) Test(c *gin.Context) {
 
 	slog.Debug("WebhookHandler.Test: entering", "module", "handler_webhook", "id", id)
 
-	result, err := h.webhookSvc.Test(c.Request.Context(), id)
+	result, err := h.webhookSvc.Test(c.Request.Context(), id, currentDomainID(c))
 	if err != nil {
 		slog.Error("WebhookHandler.Test: failed to test webhook", "error", err, "id", id)
 		if err.Error() == "webhook not found" {

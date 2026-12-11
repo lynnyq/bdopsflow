@@ -146,12 +146,10 @@ func (s *SchedulerService) GetAllExecutions(ctx context.Context, domainID int64,
 	whereClause := " WHERE 1=1"
 	var args []interface{}
 
-	isSystemAdmin := role == "system_admin" || role == "admin"
-	if !isSystemAdmin {
-		// 领域管理员和普通用户只能查看自己所在领域的任务执行记录
-		whereClause += " AND t.domain_id = ?"
-		args = append(args, domainID)
-	}
+	// 所有角色（含系统管理员）都只能查看当前领域的任务执行记录
+	_ = role
+	whereClause += " AND t.domain_id = ?"
+	args = append(args, domainID)
 
 	if filter["id"] != "" {
 		if id, err := strconv.ParseInt(filter["id"], 10, 64); err == nil {
@@ -451,21 +449,17 @@ func (s *SchedulerService) BatchDeleteExecutions(ctx context.Context, ids []int6
 }
 
 func (s *SchedulerService) DeleteExecutionWithDomainCheck(ctx context.Context, id int64, domainID int64, userID int64, role string) error {
-	isSystemAdmin := role == "system_admin" || role == "admin"
-
+	_ = userID
+	_ = role
 	checkQuery := `
 		SELECT te.execution_id
 		FROM bdopsflow_task_executions te
 		LEFT JOIN bdopsflow_tasks t ON te.task_id = t.id
 		WHERE te.id = ?
 	`
-	checkArgs := []interface{}{id}
-
-	if !isSystemAdmin {
-		// 领域管理员和普通用户只能删除自己所在领域的任务执行记录
-		checkQuery += " AND t.domain_id = ?"
-		checkArgs = append(checkArgs, domainID)
-	}
+	// 所有角色（含系统管理员）都只能删除当前领域的任务执行记录
+	checkQuery += " AND t.domain_id = ?"
+	checkArgs := []interface{}{id, domainID}
 
 	checkStmt := rqlite.ParameterizedStatement{
 		Query:     checkQuery,
@@ -515,7 +509,8 @@ func (s *SchedulerService) BatchDeleteExecutionsWithDomainCheck(ctx context.Cont
 		return nil
 	}
 
-	isSystemAdmin := role == "system_admin" || role == "admin"
+	_ = userID
+	_ = role
 
 	placeholders := make([]string, len(ids))
 	args := make([]interface{}, len(ids))
@@ -531,11 +526,9 @@ func (s *SchedulerService) BatchDeleteExecutionsWithDomainCheck(ctx context.Cont
 		WHERE te.id IN (` + strings.Join(placeholders, ",") + `)
 	`
 
-	if !isSystemAdmin {
-		// 领域管理员和普通用户只能删除自己所在领域的任务执行记录
-		checkQuery += " AND t.domain_id = ?"
-		args = append(args, domainID)
-	}
+	// 所有角色（含系统管理员）都只能删除当前领域的任务执行记录
+	checkQuery += " AND t.domain_id = ?"
+	args = append(args, domainID)
 
 	checkStmt := rqlite.ParameterizedStatement{
 		Query:     checkQuery,
@@ -583,16 +576,12 @@ func (s *SchedulerService) BatchDeleteExecutionsWithDomainCheck(ctx context.Cont
 		deleteArgs[i] = id
 	}
 
-	deleteExecQuery := "DELETE FROM bdopsflow_task_executions WHERE id IN (" + strings.Join(placeholders, ",") + ")"
-
-	if !isSystemAdmin {
-		deleteExecQuery = `
-			DELETE FROM bdopsflow_task_executions
-			WHERE id IN (` + strings.Join(placeholders, ",") + `)
-			AND task_id IN (SELECT id FROM bdopsflow_tasks WHERE domain_id = ?)
-		`
-		deleteArgs = append(deleteArgs, domainID)
-	}
+	deleteExecQuery := `
+		DELETE FROM bdopsflow_task_executions
+		WHERE id IN (` + strings.Join(placeholders, ",") + `)
+		AND task_id IN (SELECT id FROM bdopsflow_tasks WHERE domain_id = ?)
+	`
+	deleteArgs = append(deleteArgs, domainID)
 
 	deleteExecStmt := rqlite.ParameterizedStatement{
 		Query:     deleteExecQuery,
@@ -834,12 +823,11 @@ func (s *SchedulerService) GetExecutionStats(ctx context.Context, domainID int64
 	whereClause := " WHERE 1=1"
 	var args []interface{}
 
-	isSystemAdmin := role == "system_admin" || role == "admin"
-	if !isSystemAdmin {
-		// 领域管理员和普通用户只能查看自己所在领域的任务执行统计
-		whereClause += " AND t.domain_id = ?"
-		args = append(args, domainID)
-	}
+	// 所有角色（含系统管理员）都只能查看当前领域的任务执行统计
+	_ = userID
+	_ = role
+	whereClause += " AND t.domain_id = ?"
+	args = append(args, domainID)
 
 	if filter["id"] != "" {
 		if id, err := strconv.ParseInt(filter["id"], 10, 64); err == nil {
@@ -1220,6 +1208,7 @@ type ExecutionCleanupFilter struct {
 	TimeTo        string // 可选，end_time 上限（YYYY-MM-DD 格式）
 	TaskName      string // 可选，任务名模糊匹配（JOIN bdopsflow_tasks）
 	ExecutorName  string // 可选，执行器名模糊匹配（JOIN bdopsflow_executors）
+	DomainID      int64  // 可选，仅清理指定领域的数据
 }
 
 // TaskLogCleanupFilter 过程日志清理筛选条件。
@@ -1229,6 +1218,7 @@ type TaskLogCleanupFilter struct {
 	TimeTo        string // 可选，log_time 上限（YYYY-MM-DD 格式）
 	TaskName      string // 可选，任务名模糊匹配（JOIN bdopsflow_tasks）
 	ExecutorName  string // 可选，执行器名模糊匹配（JOIN bdopsflow_executors）
+	DomainID      int64  // 可选，仅清理指定领域的数据
 }
 
 // GetExecutionRetentionDays 读取执行记录保留天数。
@@ -1282,6 +1272,12 @@ func (s *SchedulerService) CleanExpiredExecutions(ctx context.Context, filters E
 	// 主表条件：过期
 	conditions = append(conditions, "te.end_time < ?")
 	args = append(args, cutoffTime)
+
+	// 按当前领域隔离：仅清理当前领域的执行记录
+	if filters.DomainID > 0 {
+		conditions = append(conditions, "te.task_id IN (SELECT id FROM bdopsflow_tasks WHERE domain_id = ?)")
+		args = append(args, filters.DomainID)
+	}
 
 	if filters.TaskName != "" {
 		joinClauses = append(joinClauses, "JOIN bdopsflow_tasks t ON te.task_id = t.id")
@@ -1426,6 +1422,12 @@ func (s *SchedulerService) CleanExpiredTaskLogs(ctx context.Context, filters Tas
 	// 主表条件：过期
 	conditions = append(conditions, "tl.log_time < ?")
 	args = append(args, cutoffTime)
+
+	// 按当前领域隔离：仅清理当前领域任务的过程日志
+	if filters.DomainID > 0 {
+		conditions = append(conditions, "tl.task_id IN (SELECT id FROM bdopsflow_tasks WHERE domain_id = ?)")
+		args = append(args, filters.DomainID)
+	}
 
 	if filters.TaskName != "" {
 		joinClauses = append(joinClauses, "JOIN bdopsflow_tasks t ON tl.task_id = t.id")

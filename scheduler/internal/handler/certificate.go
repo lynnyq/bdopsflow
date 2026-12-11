@@ -12,14 +12,12 @@ import (
 // CertificateHandler handles certificate management endpoints.
 type CertificateHandler struct {
 	certSvc *service.CertificateService
-	permSvc *service.PermissionService
 }
 
 // NewCertificateHandler creates a new CertificateHandler.
-func NewCertificateHandler(certSvc *service.CertificateService, permSvc *service.PermissionService) *CertificateHandler {
+func NewCertificateHandler(certSvc *service.CertificateService) *CertificateHandler {
 	return &CertificateHandler{
 		certSvc: certSvc,
-		permSvc: permSvc,
 	}
 }
 
@@ -41,10 +39,8 @@ func (h *CertificateHandler) List(c *gin.Context) {
 		pageSize = 20
 	}
 
-	isAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), userID)
-
 	search := c.Query("search")
-	summaries, total, err := h.certSvc.ListByUser(c.Request.Context(), userID, isAdmin, page, pageSize, search)
+	summaries, total, err := h.certSvc.ListByUser(c.Request.Context(), userID, false, currentDomainID(c), page, pageSize, search)
 	if err != nil {
 		slog.Error("failed to list certificates", "user_id", userID, "error", err)
 		Fail(c, CodeQueryError, "获取证书列表失败")
@@ -87,6 +83,7 @@ func (h *CertificateHandler) Create(c *gin.Context) {
 		CaCert:     req.CaCert,
 		ClientCert: req.ClientCert,
 		ClientKey:  req.ClientKey,
+		DomainID:   currentDomainID(c),
 		CreatedBy:  userID,
 	}
 
@@ -112,13 +109,9 @@ func (h *CertificateHandler) Get(c *gin.Context) {
 	}
 
 	cert, err := h.certSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
+	if err != nil || cert.DomainID != currentDomainID(c) {
 		slog.Error("failed to get certificate", "id", id, "error", err)
 		NotFound(c, "证书不存在")
-		return
-	}
-
-	if !checkOwnership(c, h.permSvc, cert.CreatedBy) {
 		return
 	}
 
@@ -154,13 +147,9 @@ func (h *CertificateHandler) Update(c *gin.Context) {
 	}
 
 	cert, err := h.certSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
+	if err != nil || cert.DomainID != currentDomainID(c) {
 		slog.Error("failed to get certificate for update", "id", id, "error", err)
 		NotFound(c, "证书不存在")
-		return
-	}
-
-	if !checkOwnership(c, h.permSvc, cert.CreatedBy) {
 		return
 	}
 
@@ -202,13 +191,9 @@ func (h *CertificateHandler) Delete(c *gin.Context) {
 	}
 
 	cert, err := h.certSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
+	if err != nil || cert.DomainID != currentDomainID(c) {
 		slog.Error("failed to get certificate for delete", "id", id, "error", err)
 		NotFound(c, "证书不存在")
-		return
-	}
-
-	if !checkOwnership(c, h.permSvc, cert.CreatedBy) {
 		return
 	}
 

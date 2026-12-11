@@ -33,8 +33,8 @@ func (s *ProtoService) Create(ctx context.Context, pf *model.ProtoFile) (*model.
 	}
 
 	query := `
-		INSERT INTO bdopsflow_proto_files (name, content, file_hash, parsed_result, dependencies, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO bdopsflow_proto_files (name, content, file_hash, parsed_result, dependencies, domain_id, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	now := time.Now().Format(DateTimeFormat)
 	stmt := rqlite.ParameterizedStatement{
@@ -45,6 +45,7 @@ func (s *ProtoService) Create(ctx context.Context, pf *model.ProtoFile) (*model.
 			hash,
 			pf.ParsedResult,
 			dependencies,
+			pf.DomainID,
 			pf.CreatedBy,
 			now,
 			now,
@@ -140,7 +141,7 @@ func (s *ProtoService) Delete(ctx context.Context, id int64) error {
 
 // GetByID retrieves a single proto file by ID
 func (s *ProtoService) GetByID(ctx context.Context, id int64) (*model.ProtoFile, error) {
-	query := `SELECT id, name, content, file_hash, parsed_result, dependencies, created_by, created_at, updated_at FROM bdopsflow_proto_files WHERE id = ?`
+	query := `SELECT id, name, content, file_hash, parsed_result, dependencies, domain_id, created_by, created_at, updated_at FROM bdopsflow_proto_files WHERE id = ?`
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
 		Arguments: []interface{}{id},
@@ -169,15 +170,19 @@ func (s *ProtoService) GetByID(ctx context.Context, id int64) (*model.ProtoFile,
 // ListByUser returns proto files with pagination.
 // System admin can see all proto files; other users can only see their own.
 // ListByUser 查询 Proto 文件列表，search 为可选参数，支持按名称模糊匹配
-func (s *ProtoService) ListByUser(ctx context.Context, userID int64, isAdmin bool, page, pageSize int, search ...string) ([]*model.ProtoFile, int64, error) {
+func (s *ProtoService) ListByUser(ctx context.Context, userID int64, isAdmin bool, domainID int64, page, pageSize int, search ...string) ([]*model.ProtoFile, int64, error) {
 	var conditions []string
 	var args []interface{}
 
-	// 管理员可查看所有记录，普通用户和领域管理员只能查看自己创建的
-	if !isAdmin {
-		conditions = append(conditions, "p.created_by = ?")
-		args = append(args, userID)
+	// 按当前领域隔离：只查询当前领域的 Proto 文件
+	if domainID > 0 {
+		conditions = append(conditions, "p.domain_id = ?")
+		args = append(args, domainID)
 	}
+
+	// 与任务管理一致：拥有当前领域 api_test 权限即可查看该领域全部 Proto 文件
+	_ = isAdmin
+	_ = userID
 
 	if len(search) > 0 && search[0] != "" {
 		conditions = append(conditions, "p.name LIKE ?")
@@ -212,7 +217,7 @@ func (s *ProtoService) ListByUser(ctx context.Context, userID int64, isAdmin boo
 	// Fetch paginated data with creator name
 	offset := (page - 1) * pageSize
 	dataQuery := fmt.Sprintf(
-		`SELECT p.id, p.name, p.content, p.file_hash, p.parsed_result, p.dependencies, p.created_by,
+		`SELECT p.id, p.name, p.content, p.file_hash, p.parsed_result, p.dependencies, p.domain_id, p.created_by,
 		        COALESCE(u.real_name, '') as created_by_name,
 		        p.created_at, p.updated_at
 		 FROM bdopsflow_proto_files p
@@ -239,10 +244,24 @@ func (s *ProtoService) ListByUser(ctx context.Context, userID int64, isAdmin boo
 			slog.Warn("failed to slice proto file row", "error", err)
 			continue
 		}
-		pf := scanProtoFile(row)
-		// 第9列（索引8）是 created_by_name
+		pf := &model.ProtoFile{
+			ID:           rowInt64(row[0]),
+			Name:         rowString(row[1]),
+			Content:      rowString(row[2]),
+			FileHash:     rowString(row[3]),
+			ParsedResult: rowString(row[4]),
+			Dependencies: rowString(row[5]),
+			DomainID:     rowInt64(row[6]),
+			CreatedBy:    rowInt64(row[7]),
+		}
 		if len(row) > 8 {
 			pf.CreatedByName = rowString(row[8])
+		}
+		if len(row) > 9 {
+			pf.CreatedAt = parseDateTime(row[9])
+		}
+		if len(row) > 10 {
+			pf.UpdatedAt = parseDateTime(row[10])
 		}
 		protoFiles = append(protoFiles, pf)
 	}
@@ -389,13 +408,14 @@ func scanProtoFile(row []interface{}) *model.ProtoFile {
 		FileHash:     rowString(row[3]),
 		ParsedResult: rowString(row[4]),
 		Dependencies: rowString(row[5]),
-		CreatedBy:    rowInt64(row[6]),
+		DomainID:     rowInt64(row[6]),
+		CreatedBy:    rowInt64(row[7]),
 	}
-	if !isEmpty(row[7]) {
-		pf.CreatedAt = parseDateTime(row[7])
+	if len(row) > 8 && !isEmpty(row[8]) {
+		pf.CreatedAt = parseDateTime(row[8])
 	}
-	if !isEmpty(row[8]) {
-		pf.UpdatedAt = parseDateTime(row[8])
+	if len(row) > 9 && !isEmpty(row[9]) {
+		pf.UpdatedAt = parseDateTime(row[9])
 	}
 	return pf
 }

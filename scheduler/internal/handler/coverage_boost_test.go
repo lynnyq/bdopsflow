@@ -499,7 +499,8 @@ func TestUserAdminHandler_ListUsers_NilSvc(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
-	// 不设置 user_id 和 current_domain_id
+	// 设置 user_id 以触发 IsSystemAdminCheck（svc 为 nil 时 panic）
+	c.Set("user_id", int64(1))
 
 	h := &UserAdminHandler{}
 	h.ListUsers(c)
@@ -520,6 +521,8 @@ func TestUserAdminHandler_ListUsersByDomain_NilSvc(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/?domain_id=1", nil)
+	// 设置 user_id 以触发 IsSystemAdminCheck（svc 为 nil 时 panic）
+	c.Set("user_id", int64(1))
 
 	h := &UserAdminHandler{}
 

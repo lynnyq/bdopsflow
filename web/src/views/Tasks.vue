@@ -101,7 +101,7 @@
           <el-option label="停用" :value="false" />
         </el-select>
         <!-- === 下拉选择组件 === -->
-        <el-select v-model="filterCreatedBy" placeholder="创建者" clearable class="filter-select">
+        <el-select v-if="canFilterByCreator" v-model="filterCreatedBy" placeholder="创建者" clearable class="filter-select">
           <!-- === 下拉选项 === -->
           <el-option
             v-for="user in users"
@@ -1098,6 +1098,9 @@ const canManageTask = computed(() => {
   return authStore.hasPermission('task', 'create') || authStore.hasPermission('task', 'manage')
 })
 
+// 创建者筛选依赖用户列表，仅对有用户查看权限的账号开放
+const canFilterByCreator = computed(() => authStore.hasPermission('user', 'read'))
+
 /**
  * 根据任务类型返回对应的图标组件（HTTP→Promotion，Shell→Tools）
  * @param {string} type - 任务类型（http/shell）
@@ -1646,6 +1649,7 @@ onMounted(async () => {
  * @returns {Promise<void>}
  */
 const loadUsers = async () => {
+  if (!canFilterByCreator.value) return
   /** 异常处理 */
   try {
     const res = await userAdminAPI.list()

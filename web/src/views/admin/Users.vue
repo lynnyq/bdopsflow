@@ -227,6 +227,7 @@
             <el-form-item label="所属领域" prop="domain_ids">
               <el-select
                 v-model="userForm.domain_ids"
+                :disabled="!authStore.isSystemAdmin"
                 placeholder="可选，不选则为全局用户"
                 clearable
                 multiple
@@ -244,6 +245,9 @@
                   </div>
                 </el-option>
               </el-select>
+              <div v-if="!authStore.isSystemAdmin" class="form-tip">
+                领域管理员创建的用户默认归属当前领域（{{ currentDomainName || '未选择' }}），不可调整
+              </div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -351,6 +355,7 @@
             <el-form-item label="所属领域" prop="domain_ids">
               <el-select
                 v-model="userForm.domain_ids"
+                :disabled="!authStore.isSystemAdmin"
                 placeholder="可选，不选则为全局用户"
                 clearable
                 multiple
@@ -368,6 +373,9 @@
                   </div>
                 </el-option>
               </el-select>
+              <div v-if="!authStore.isSystemAdmin" class="form-tip">
+                领域管理员只能管理当前领域（{{ currentDomainName || '未选择' }}）的用户，所属领域不可调整
+              </div>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -501,6 +509,12 @@ const showResetPasswordDialog = ref(false)  // 重置密码弹窗可见性
 const searchQuery = ref('')             // 搜索关键字
 
 const showActions = computed(() => authStore.isSystemAdmin || authStore.isDomainAdmin || authStore.hasPermission('user', 'update'))
+
+/** 当前领域名称，用于领域管理员展示可管理的领域范围 */
+const currentDomainName = computed(() => {
+  const found = authStore.domains.find((d) => d.domain_id === authStore.currentDomainId)
+  return found ? found.domain_name : ''
+})
 
 const filteredUsers = computed(() => {
   if (!searchQuery.value) return users.value
@@ -642,7 +656,8 @@ const handleOpenCreate = () => {
     password: '',
     is_active: true,
     role_ids: [],
-    domain_ids: [],
+    // 领域管理员创建的用户只能归属当前领域，系统管理员可自由选择
+    domain_ids: authStore.isSystemAdmin ? [] : (authStore.currentDomainId ? [authStore.currentDomainId] : []),
     created_at: '',
   }
   showCreateDialog.value = true

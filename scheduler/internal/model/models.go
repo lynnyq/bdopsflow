@@ -28,6 +28,7 @@ type Domain struct {
 	ID          int64     `db:"id" json:"id"`
 	Name        string    `db:"name" json:"name"`
 	Description string    `db:"description" json:"description"`
+	Color       string    `db:"color" json:"color"` // 前端领域切换器用的稳定彩色圆点颜色
 	CreatedAt   time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
 }

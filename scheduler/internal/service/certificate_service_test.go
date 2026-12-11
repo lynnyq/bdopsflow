@@ -16,7 +16,7 @@ import (
 //
 //	5=created_by 6=created_at 7=updated_at
 func certRow(id int64, name, caCert, clientCert, clientKey string, createdBy int64) []interface{} {
-	return []interface{}{id, name, caCert, clientCert, clientKey, createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
+	return []interface{}{id, name, caCert, clientCert, clientKey, int64(1), createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
 }
 
 // certSummaryRow 构造一行 certificate summary 查询结果（9 列，ListByUser）
@@ -24,7 +24,7 @@ func certRow(id int64, name, caCert, clientCert, clientKey string, createdBy int
 //
 //	5=created_by 6=created_by_name 7=created_at 8=updated_at
 func certSummaryRow(id int64, name, caCert, clientCert, clientKey string, createdBy int64, createdByName string) []interface{} {
-	return []interface{}{id, name, caCert, clientCert, clientKey, createdBy, createdByName, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
+	return []interface{}{id, name, caCert, clientCert, clientKey, int64(1), createdBy, createdByName, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
 }
 
 // certCountRow 构造一行 COUNT 查询结果（1 列）
@@ -451,7 +451,7 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		summaries, total, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		summaries, total, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
@@ -497,12 +497,12 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, false, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, false, 1, 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
 		if len(db.QueryStmts[0].Arguments) != 1 {
-			t.Errorf("期望 1 个参数（userID），实际=%d", len(db.QueryStmts[0].Arguments))
+			t.Errorf("期望 1 个参数（domainID），实际=%d", len(db.QueryStmts[0].Arguments))
 		}
 	})
 
@@ -515,12 +515,12 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20, "keyword")
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20, "keyword")
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
-		if db.QueryStmts[0].Arguments[0] != "%keyword%" {
-			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[0])
+		if db.QueryStmts[0].Arguments[1] != "%keyword%" {
+			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[1])
 		}
 	})
 
@@ -533,13 +533,13 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, true, 0, 0)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 0, 0)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
-		// 验证数据查询的参数（pageSize=20, offset=0）
-		if db.QueryStmts[1].Arguments[0] != 20 {
-			t.Errorf("期望 pageSize=20，实际=%v", db.QueryStmts[1].Arguments[0])
+		// 验证数据查询的参数（domainID, pageSize=20, offset=0）
+		if db.QueryStmts[1].Arguments[1] != 20 {
+			t.Errorf("期望 pageSize=20，实际=%v", db.QueryStmts[1].Arguments[1])
 		}
 	})
 
@@ -552,12 +552,12 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 200)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 200)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
-		if db.QueryStmts[1].Arguments[0] != 100 {
-			t.Errorf("期望 pageSize=100，实际=%v", db.QueryStmts[1].Arguments[0])
+		if db.QueryStmts[1].Arguments[1] != 100 {
+			t.Errorf("期望 pageSize=100，实际=%v", db.QueryStmts[1].Arguments[1])
 		}
 	})
 
@@ -565,7 +565,7 @@ func TestCertificateService_ListByUser(t *testing.T) {
 		rsaUtil := newTestRSAUtil(t)
 		db := &MockDB{QueryError: ErrMockDB}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}
@@ -579,7 +579,7 @@ func TestCertificateService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewCertificateService(db, rsaUtil)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}

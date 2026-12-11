@@ -24,6 +24,7 @@
           <el-option label="失败" value="failed" />
         </el-select>
         <el-select
+          v-if="canFilterByExecutedUser"
           v-model="filterExecutedBy"
           placeholder="执行用户"
           clearable
@@ -155,7 +156,7 @@
  * 点击"重新执行"可跳转到 SQLQuery 页面自动加载该条历史。
  */
 // ========== Vue 核心 API ==========
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 // ========== Vue Router ==========
 import { useRouter } from 'vue-router'
 // ========== Element Plus ==========
@@ -167,10 +168,13 @@ import { queryAPI, datasourceAPI, userAdminAPI } from '@/api'
 // ========== 工具函数 ==========
 import { isHandledError } from '@/utils/api'
 import { formatErrorMessage } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
 // ========== 类型定义 ==========
 import type { QueryHistory, Datasource, User } from '@/types'
 
 const router = useRouter()
+const authStore = useAuthStore()
+const canFilterByExecutedUser = computed(() => authStore.hasPermission('user', 'read'))
 
 // ========== 列表与筛选状态 ==========
 const historyList = ref<QueryHistory[]>([])            // 查询历史列表
@@ -264,6 +268,7 @@ const loadDatasources = async () => {
  * @returns {Promise<void>}
  */
 const loadUsers = async () => {
+  if (!canFilterByExecutedUser.value) return
   try {
     const res = await userAdminAPI.listByDomain()
     userList.value = res.data.items || []

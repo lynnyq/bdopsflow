@@ -45,7 +45,10 @@ export interface Permission {
 export interface DomainInfo {
   domain_id: number       // 领域 ID
   domain_name: string     // 领域名称
-  is_default: boolean     // 是否用户默认选中的领域
+  color: string           // 领域标识色（稳定持久化的彩色圆点颜色，前端领域切换器使用）
+  role_codes: string[]    // 用户在该领域下的角色编码（如 system_admin / domain_admin / user / 自定义）
+  is_current?: boolean    // 是否当前选中（后端可选返回）
+  is_default: boolean      // 是否用户下次登录的默认领域（user_domains.is_default=1）
 }
 
 // ============================================================================
@@ -79,6 +82,7 @@ export interface SwitchDomainResponse {
   permissions: Permission[]     // 新领域下的权限列表
   current_domain_id: number     // 新领域 ID
   role_codes: string[]          // 新领域下的角色编码列表
+  domains?: DomainInfo[]        // 当前用户可访问的所有领域（每个带 color + 领域内角色）
 }
 
 // ============================================================================

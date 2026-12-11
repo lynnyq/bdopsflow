@@ -134,7 +134,8 @@ export const useAuthStore = defineStore('auth', () => {
   const switchDomain = async (domainId: number) => {
     try {
       const response = await switchDomainAPI(domainId)
-      const { token: newToken, refresh_token: newRefreshToken, permissions: newPermissions, current_domain_id, role_codes } = response.data
+      const { token: newToken, refresh_token: newRefreshToken, permissions: newPermissions,
+              current_domain_id, role_codes, domains: newDomains } = response.data
       setToken(newToken)
       if (newRefreshToken) {
         setRefreshToken(newRefreshToken)
@@ -142,6 +143,9 @@ export const useAuthStore = defineStore('auth', () => {
       setPermissions(newPermissions)
       setCurrentDomainId(current_domain_id)
       setRoleCodes(role_codes || [])
+      if (newDomains && newDomains.length > 0) {
+        setDomains(newDomains)
+      }
     } catch (error) {
       console.error('切换领域失败:', error)
       throw error
@@ -163,10 +167,16 @@ export const useAuthStore = defineStore('auth', () => {
     roleCodes.value = []
     sessionStorage.removeItem('token')
     sessionStorage.removeItem('refresh_token')
-    if (userId) {
-      localStorage.removeItem(`bdopsflow_sql_tabs_${userId}`)
-    }
-    localStorage.removeItem('bdopsflow_sql_tabs_anonymous')
+    // 清理该用户的 SQL 标签页（按领域分键）及全部元数据缓存
+    Object.keys(localStorage).forEach((key) => {
+      if (
+        (userId && key.startsWith(`bdopsflow_sql_tabs_${userId}`)) ||
+        key.startsWith('bdopsflow_sql_tabs_anonymous') ||
+        key.startsWith('bdopsflow_meta_cache_')
+      ) {
+        localStorage.removeItem(key)
+      }
+    })
   }
 
   // SSO 登录是否启用

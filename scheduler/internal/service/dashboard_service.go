@@ -35,28 +35,17 @@ type TrendData struct {
 
 func (s *SchedulerService) GetDashboardStats(ctx context.Context, domainID int64, role string) (*DashboardStats, error) {
 	stats := &DashboardStats{}
-	isSystemAdmin := role == "system_admin" || role == "admin"
+	// 所有角色（含系统管理员）都只统计当前领域的数据
+	_ = role
 
-	var taskQuery string
-	var args []interface{}
-	if isSystemAdmin {
-		taskQuery = `
-			SELECT
-				COUNT(*) as total,
-				SUM(CASE WHEN is_enabled = 1 THEN 1 ELSE 0 END) as enabled,
-				SUM(CASE WHEN cron_expression IS NOT NULL AND cron_expression != '' THEN 1 ELSE 0 END) as cron
-			FROM bdopsflow_tasks
-		`
-	} else {
-		taskQuery = `
-			SELECT
-				COUNT(*) as total,
-				SUM(CASE WHEN is_enabled = 1 THEN 1 ELSE 0 END) as enabled,
-				SUM(CASE WHEN cron_expression IS NOT NULL AND cron_expression != '' THEN 1 ELSE 0 END) as cron
-			FROM bdopsflow_tasks WHERE domain_id = ?
-		`
-		args = append(args, domainID)
-	}
+	taskQuery := `
+		SELECT
+			COUNT(*) as total,
+			SUM(CASE WHEN is_enabled = 1 THEN 1 ELSE 0 END) as enabled,
+			SUM(CASE WHEN cron_expression IS NOT NULL AND cron_expression != '' THEN 1 ELSE 0 END) as cron
+		FROM bdopsflow_tasks WHERE domain_id = ?
+	`
+	args := []interface{}{domainID}
 	qr, err := s.executeQuery(taskQuery, args)
 	if err != nil {
 		return nil, err
@@ -68,52 +57,31 @@ func (s *SchedulerService) GetDashboardStats(ctx context.Context, domainID int64
 		stats.Tasks.Cron = rowInt64(row[2])
 	}
 
-	var runningQuery string
-	args = []interface{}{}
-	if isSystemAdmin {
-		runningQuery = `SELECT COUNT(*) FROM bdopsflow_task_executions WHERE status = 'running'`
-	} else {
-		runningQuery = `
-			SELECT COUNT(*)
-			FROM bdopsflow_task_executions te
-			JOIN bdopsflow_tasks t ON te.task_id = t.id
-			WHERE te.status = 'running' AND t.domain_id = ?
-		`
-		args = append(args, domainID)
-	}
+	runningQuery := `
+		SELECT COUNT(*)
+		FROM bdopsflow_task_executions te
+		JOIN bdopsflow_tasks t ON te.task_id = t.id
+		WHERE te.status = 'running' AND t.domain_id = ?
+	`
+	args = []interface{}{domainID}
 	qr, err = s.executeQuery(runningQuery, args)
 	if err == nil && qr.Next() {
 		row, _ := qr.Slice()
 		stats.Tasks.Running = rowInt64(row[0])
 	}
 
-	var recentExecQuery string
-	args = []interface{}{}
 	sevenDaysAgo := time.Now().Add(-7 * 24 * time.Hour).Format(DateTimeFormat)
-	if isSystemAdmin {
-		recentExecQuery = `
-			SELECT
-				SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success,
-				SUM(CASE WHEN status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed,
-				AVG(CASE WHEN end_time IS NOT NULL AND start_time IS NOT NULL
-					THEN julianday(end_time) - julianday(start_time) END) * 86400 as avg_duration
-			FROM bdopsflow_task_executions
-			WHERE created_at > ?
-		`
-		args = append(args, sevenDaysAgo)
-	} else {
-		recentExecQuery = `
-			SELECT
-				SUM(CASE WHEN te.status = 'success' THEN 1 ELSE 0 END) as success,
-				SUM(CASE WHEN te.status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed,
-				AVG(CASE WHEN te.end_time IS NOT NULL AND te.start_time IS NOT NULL
-					THEN julianday(te.end_time) - julianday(te.start_time) END) * 86400 as avg_duration
-			FROM bdopsflow_task_executions te
-			JOIN bdopsflow_tasks t ON te.task_id = t.id
-			WHERE te.created_at > ? AND t.domain_id = ?
-		`
-		args = append(args, sevenDaysAgo, domainID)
-	}
+	recentExecQuery := `
+		SELECT
+			SUM(CASE WHEN te.status = 'success' THEN 1 ELSE 0 END) as success,
+			SUM(CASE WHEN te.status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed,
+			AVG(CASE WHEN te.end_time IS NOT NULL AND te.start_time IS NOT NULL
+				THEN julianday(te.end_time) - julianday(te.start_time) END) * 86400 as avg_duration
+		FROM bdopsflow_task_executions te
+		JOIN bdopsflow_tasks t ON te.task_id = t.id
+		WHERE te.created_at > ? AND t.domain_id = ?
+	`
+	args = []interface{}{sevenDaysAgo, domainID}
 	qr, err = s.executeQuery(recentExecQuery, args)
 	if err == nil && qr.Next() {
 		row, _ := qr.Slice()
@@ -122,26 +90,15 @@ func (s *SchedulerService) GetDashboardStats(ctx context.Context, domainID int64
 		stats.Tasks.AvgDuration = rowFloat64(row[2])
 	}
 
-	var execQuery string
-	args = []interface{}{}
-	if isSystemAdmin {
-		execQuery = `
-			SELECT
-				COUNT(*) as total,
-				SUM(CASE WHEN status = 'online' THEN 1 ELSE 0 END) as online
-			FROM bdopsflow_executors
-		`
-	} else {
-		execQuery = `
-			SELECT
-				COUNT(DISTINCT e.id) as total,
-				SUM(CASE WHEN e.status = 'online' THEN 1 ELSE 0 END) as online
-			FROM bdopsflow_executors e
-			JOIN bdopsflow_domain_executors de ON e.id = de.executor_id
-			WHERE de.domain_id = ?
-		`
-		args = append(args, domainID)
-	}
+	execQuery := `
+		SELECT
+			COUNT(DISTINCT e.id) as total,
+			SUM(CASE WHEN e.status = 'online' THEN 1 ELSE 0 END) as online
+		FROM bdopsflow_executors e
+		JOIN bdopsflow_domain_executors de ON e.id = de.executor_id
+		WHERE de.domain_id = ?
+	`
+	args = []interface{}{domainID}
 	qr, err = s.executeQuery(execQuery, args)
 	if err == nil && qr.Next() {
 		row, _ := qr.Slice()
@@ -159,39 +116,23 @@ func (s *SchedulerService) GetDashboardStats(ctx context.Context, domainID int64
 
 func (s *SchedulerService) GetTrendData(ctx context.Context, domainID int64, role string) ([]*TrendData, error) {
 	var trends []*TrendData
-	isSystemAdmin := role == "system_admin" || role == "admin"
+	// 所有角色（含系统管理员）都只统计当前领域的数据
+	_ = role
 
-	var query string
-	var args []interface{}
 	sevenDaysAgo := time.Now().Add(-7 * 24 * time.Hour).Format(DateTimeFormat)
-	if isSystemAdmin {
-		query = `
-			SELECT
-				date(created_at) as exec_date,
-				COUNT(*) as total,
-				SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success,
-				SUM(CASE WHEN status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed
-			FROM bdopsflow_task_executions
-			WHERE created_at > ?
-			GROUP BY date(created_at)
-			ORDER BY exec_date DESC
-		`
-		args = append(args, sevenDaysAgo)
-	} else {
-		query = `
-			SELECT
-				date(te.created_at) as exec_date,
-				COUNT(*) as total,
-				SUM(CASE WHEN te.status = 'success' THEN 1 ELSE 0 END) as success,
-				SUM(CASE WHEN te.status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed
-			FROM bdopsflow_task_executions te
-			JOIN bdopsflow_tasks t ON te.task_id = t.id
-			WHERE te.created_at > ? AND t.domain_id = ?
-			GROUP BY date(te.created_at)
-			ORDER BY exec_date DESC
-		`
-		args = append(args, sevenDaysAgo, domainID)
-	}
+	query := `
+		SELECT
+			date(te.created_at) as exec_date,
+			COUNT(*) as total,
+			SUM(CASE WHEN te.status = 'success' THEN 1 ELSE 0 END) as success,
+			SUM(CASE WHEN te.status IN ('failed', 'timeout') THEN 1 ELSE 0 END) as failed
+		FROM bdopsflow_task_executions te
+		JOIN bdopsflow_tasks t ON te.task_id = t.id
+		WHERE te.created_at > ? AND t.domain_id = ?
+		GROUP BY date(te.created_at)
+		ORDER BY exec_date DESC
+	`
+	args := []interface{}{sevenDaysAgo, domainID}
 
 	qr, err := s.executeQuery(query, args)
 	if err != nil {

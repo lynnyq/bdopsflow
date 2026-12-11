@@ -10,6 +10,7 @@ type ProtoFile struct {
 	FileHash      string    `db:"file_hash" json:"file_hash"`
 	ParsedResult  string    `db:"parsed_result" json:"parsed_result,omitempty"`
 	Dependencies  string    `db:"dependencies" json:"dependencies"`
+	DomainID      int64     `db:"domain_id" json:"domain_id"`
 	CreatedBy     int64     `db:"created_by" json:"created_by"`
 	CreatedByName string    `db:"-" json:"created_by_name"`
 	CreatedAt     time.Time `db:"created_at" json:"created_at"`
@@ -18,8 +19,8 @@ type ProtoFile struct {
 
 // ProtoService Proto服务定义
 type ProtoService struct {
-	Name    string          `json:"name"`
-	Methods []ProtoMethod   `json:"methods"`
+	Name    string        `json:"name"`
+	Methods []ProtoMethod `json:"methods"`
 }
 
 // ProtoMethod Proto方法定义
@@ -42,16 +43,16 @@ type ProtoMessageDef struct {
 type ProtoMessageField struct {
 	Name     string              `json:"name"`
 	Number   int                 `json:"number"`
-	Type     string              `json:"type"`               // "string", "int32", "bool", "message:FullTypeName", "enum:FullEnumName", etc.
-	Label    string              `json:"label"`              // "optional", "repeated", "required"
-	MapKey   string              `json:"map_key,omitempty"`  // map key type, e.g. "string"
+	Type     string              `json:"type"`                // "string", "int32", "bool", "message:FullTypeName", "enum:FullEnumName", etc.
+	Label    string              `json:"label"`               // "optional", "repeated", "required"
+	MapKey   string              `json:"map_key,omitempty"`   // map key type, e.g. "string"
 	MapValue string              `json:"map_value,omitempty"` // map value type
-	Fields   []ProtoMessageField `json:"fields,omitempty"`   // nested message fields (inline for convenience)
+	Fields   []ProtoMessageField `json:"fields,omitempty"`    // nested message fields (inline for convenience)
 }
 
 // ProtoParseResult Proto解析结果
 type ProtoParseResult struct {
-	Package  string            `json:"package,omitempty"`
-	Services []ProtoService    `json:"services,omitempty"`
-	Messages []string          `json:"messages,omitempty"`
+	Package  string         `json:"package,omitempty"`
+	Services []ProtoService `json:"services,omitempty"`
+	Messages []string       `json:"messages,omitempty"`
 }

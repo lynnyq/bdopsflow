@@ -403,6 +403,32 @@ func (s *SchedulerService) GetExecutorByName(ctx context.Context, name string) (
 	return exec, nil
 }
 
+// IsExecutorInDomainByName 判断执行器是否分配给指定领域（全局执行器对所有领域可见）。
+func (s *SchedulerService) IsExecutorInDomainByName(ctx context.Context, name string, domainID int64) (bool, error) {
+	query := `
+		SELECT COUNT(*)
+		FROM bdopsflow_executors e
+		LEFT JOIN bdopsflow_domain_executors de ON e.id = de.executor_id AND de.domain_id = ?
+		WHERE e.name = ? AND (de.domain_id IS NOT NULL OR e.is_global = 1)
+	`
+	stmt := rqlite.ParameterizedStatement{
+		Query:     query,
+		Arguments: []interface{}{domainID, name},
+	}
+	qr, err := s.DB.QueryOneParameterized(stmt)
+	if err != nil {
+		return false, err
+	}
+	if qr.Err != nil {
+		return false, qr.Err
+	}
+	if !qr.Next() {
+		return false, nil
+	}
+	row, _ := qr.Slice()
+	return rowInt64(row[0]) > 0, nil
+}
+
 func (s *SchedulerService) GetExecutorInfoByID(ctx context.Context, id int64) (*model.Executor, error) {
 	return s.GetExecutorByID(ctx, id)
 }

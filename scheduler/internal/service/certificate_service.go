@@ -35,8 +35,8 @@ func (s *CertificateService) Create(ctx context.Context, cert *model.Certificate
 	}
 
 	query := `
-		INSERT INTO bdopsflow_certificates (name, ca_cert, client_cert, client_key, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO bdopsflow_certificates (name, ca_cert, client_cert, client_key, domain_id, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	now := time.Now().Format(DateTimeFormat)
 	stmt := rqlite.ParameterizedStatement{
@@ -46,6 +46,7 @@ func (s *CertificateService) Create(ctx context.Context, cert *model.Certificate
 			cert.CaCert,
 			cert.ClientCert,
 			clientKey,
+			cert.DomainID,
 			cert.CreatedBy,
 			now,
 			now,
@@ -161,7 +162,7 @@ func (s *CertificateService) Delete(ctx context.Context, id int64) error {
 
 // GetByID retrieves a certificate by ID. ClientKey is decrypted before returning.
 func (s *CertificateService) GetByID(ctx context.Context, id int64) (*model.Certificate, error) {
-	query := `SELECT id, name, ca_cert, client_cert, client_key, created_by, created_at, updated_at FROM bdopsflow_certificates WHERE id = ?`
+	query := `SELECT id, name, ca_cert, client_cert, client_key, domain_id, created_by, created_at, updated_at FROM bdopsflow_certificates WHERE id = ?`
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
 		Arguments: []interface{}{id},
@@ -190,9 +191,10 @@ func (s *CertificateService) GetByID(ctx context.Context, id int64) (*model.Cert
 		CaCert:     rowString(row[2]),
 		ClientCert: rowString(row[3]),
 		ClientKey:  rowString(row[4]),
-		CreatedBy:  rowInt64(row[5]),
-		CreatedAt:  parseDateTime(row[6]),
-		UpdatedAt:  parseDateTime(row[7]),
+		DomainID:   rowInt64(row[5]),
+		CreatedBy:  rowInt64(row[6]),
+		CreatedAt:  parseDateTime(row[7]),
+		UpdatedAt:  parseDateTime(row[8]),
 	}
 
 	// Decrypt ClientKey so the executor can use it
@@ -221,7 +223,7 @@ func (s *CertificateService) GetByID(ctx context.Context, id int64) (*model.Cert
 // System admin can see all certificates; other users can only see their own.
 // Only metadata is returned (no sensitive certificate content).
 // ListByUser 查询证书列表，search 为可选参数，支持按名称模糊匹配
-func (s *CertificateService) ListByUser(ctx context.Context, userID int64, isAdmin bool, page, pageSize int, search ...string) ([]*model.CertificateSummary, int64, error) {
+func (s *CertificateService) ListByUser(ctx context.Context, userID int64, isAdmin bool, domainID int64, page, pageSize int, search ...string) ([]*model.CertificateSummary, int64, error) {
 	if pageSize <= 0 {
 		pageSize = 20
 	}
@@ -235,11 +237,15 @@ func (s *CertificateService) ListByUser(ctx context.Context, userID int64, isAdm
 	var conditions []string
 	var args []interface{}
 
-	// 管理员可查看所有记录，普通用户和领域管理员只能查看自己创建的
-	if !isAdmin {
-		conditions = append(conditions, "c.created_by = ?")
-		args = append(args, userID)
+	// 按当前领域隔离：只查询当前领域的证书
+	if domainID > 0 {
+		conditions = append(conditions, "c.domain_id = ?")
+		args = append(args, domainID)
 	}
+
+	// 与任务管理一致：拥有当前领域 api_test 权限即可查看该领域全部证书
+	_ = isAdmin
+	_ = userID
 
 	if len(search) > 0 && search[0] != "" {
 		conditions = append(conditions, "c.name LIKE ?")
@@ -280,7 +286,7 @@ func (s *CertificateService) ListByUser(ctx context.Context, userID int64, isAdm
 	// Query data with pagination, join users table for creator name
 	offset := (page - 1) * pageSize
 	dataQuery := fmt.Sprintf(`
-		SELECT c.id, c.name, c.ca_cert, c.client_cert, c.client_key, c.created_by,
+		SELECT c.id, c.name, c.ca_cert, c.client_cert, c.client_key, c.domain_id, c.created_by,
 		       COALESCE(u.real_name, '') as created_by_name,
 		       c.created_at, c.updated_at
 		FROM bdopsflow_certificates c
@@ -316,10 +322,11 @@ func (s *CertificateService) ListByUser(ctx context.Context, userID int64, isAdm
 			HasCACert:     rowString(row[2]) != "",
 			HasClientCert: rowString(row[3]) != "",
 			HasClientKey:  rowString(row[4]) != "",
-			CreatedBy:     rowInt64(row[5]),
-			CreatedByName: rowString(row[6]),
-			CreatedAt:     parseDateTime(row[7]),
-			UpdatedAt:     parseDateTime(row[8]),
+			DomainID:      rowInt64(row[5]),
+			CreatedBy:     rowInt64(row[6]),
+			CreatedByName: rowString(row[7]),
+			CreatedAt:     parseDateTime(row[8]),
+			UpdatedAt:     parseDateTime(row[9]),
 		}
 
 		summaries = append(summaries, summary)

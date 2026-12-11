@@ -109,22 +109,59 @@
 
         <!-- Header 右侧：领域切换 + 用户中心入口 + 用户下拉菜单 -->
         <div class="header-right">
-          <!-- 多租户领域切换：仅当用户属于多个领域时显示 -->
-          <el-dropdown v-if="authStore.domains.length > 1" @command="handleSwitchDomain" class="domain-switcher">
-            <span class="domain-switcher-trigger">
-              {{ currentDomainName }} <el-icon><ArrowDown /></el-icon>
+          <!-- 多租户领域切换：仅当用户属于多个领域时显示
+               胶囊触发器 + 浅色下拉面板，领域色仅用于圆点与选中态点缀 -->
+          <el-dropdown v-if="authStore.domains.length > 1" trigger="click" @command="handleSwitchDomain" class="domain-switcher" popper-class="domain-switcher-popper">
+            <span class="domain-switcher-trigger" :style="domainSwitcherTriggerStyle">
+              <span class="domain-dot" :style="domainDotStyle(currentDomainColor)"></span>
+              <span class="domain-trigger-name">{{ currentDomainName }}</span>
+              <el-icon class="domain-trigger-arrow"><ArrowDown /></el-icon>
             </span>
             <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
+              <div class="domain-dropdown-panel">
+                <div class="domain-dropdown-header">切换领域</div>
+                <div
                   v-for="domain in authStore.domains"
                   :key="domain.domain_id"
-                  :command="domain.domain_id"
-                  :disabled="domain.domain_id === authStore.currentDomainId"
+                  class="domain-dropdown-item"
+                  :class="{ 'is-current': domain.domain_id === authStore.currentDomainId }"
+                  :style="domainDropdownItemStyle(domain)"
+                  @click="domain.domain_id !== authStore.currentDomainId && handleSwitchDomain(domain.domain_id)"
                 >
-                  {{ domain.domain_name }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
+                  <span class="domain-dot" :style="domainDotStyle(domain.color)"></span>
+                  <div class="domain-item-main">
+                    <span class="domain-name">{{ domain.domain_name }}</span>
+                  </div>
+                  <div class="domain-dropdown-right">
+                    <span
+                      v-if="domain.role_codes && domain.role_codes.length > 0"
+                      class="domain-role-tag"
+                      :style="domainRoleTagStyle(domain.role_codes[0])"
+                    >
+                      {{ roleLabel(domain.role_codes[0]) }}
+                    </span>
+                    <!-- 当前领域：勾选标记 -->
+                    <el-icon
+                      v-if="domain.domain_id === authStore.currentDomainId"
+                      class="domain-check"
+                    ><Check /></el-icon>
+                    <!-- 默认登录标记：实心星，当前领域不显示（"默认"≠"当前"） -->
+                    <el-icon
+                      v-else-if="domain.is_default"
+                      class="domain-default-badge"
+                      title="下次登录默认进入"
+                      @click.stop="handleSetDefault(domain.domain_id)"
+                    ><StarFilled /></el-icon>
+                    <!-- 设为默认入口：空心星，点击设为下次登录默认领域 -->
+                    <el-icon
+                      v-else
+                      class="domain-set-default-btn"
+                      title="设为下次登录默认领域"
+                      @click.stop="handleSetDefault(domain.domain_id)"
+                    ><Star /></el-icon>
+                  </div>
+                </div>
+              </div>
             </template>
           </el-dropdown>
 
@@ -166,9 +203,10 @@
         </div>
       </el-header>
 
-      <!-- 主内容区域：通过 router-view 渲染子路由页面 -->
+      <!-- 主内容区域：通过 router-view 渲染子路由页面
+           :key 绑定 domainId + route.fullPath，使领域切换时组件重建、数据自动按新领域重拉 -->
       <el-main class="main-content">
-        <router-view />
+        <router-view :key="`${authStore.currentDomainId}-${route.fullPath}`" />
       </el-main>
     </el-container>
   </el-container>
@@ -189,10 +227,13 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 // ========== Vue Router ==========
 import { useRoute, useRouter } from 'vue-router'
+// ========== Element Plus ==========
+import { ElMessage } from 'element-plus'
 // ========== Pinia Store ==========
 import { useAuthStore } from '@/stores/auth'
 // ========== API 层 ==========
 import { dashboardAPI } from '@/api'
+import { setDefaultDomain as setDefaultDomainAPI } from '@/api/admin'
 // ========== 配置/常量 ==========
 import { menuPermissionMap } from '@/config/menuPermissionMap'
 // ========== 类型定义 ==========
@@ -204,7 +245,10 @@ import {
   Fold,          // 折叠侧边栏图标
   User,          // 用户图标
   UserFilled,    // 用户填充图标
-  ArrowDown      // 下拉箭头图标
+  ArrowDown,     // 下拉箭头图标
+  Check,         // 当前领域选中图标
+  Star,          // 设为默认领域（未选中）
+  StarFilled     // 已设为默认领域
 } from '@element-plus/icons-vue'
 
 // ========== 路由/Store 实例 ==========
@@ -230,11 +274,69 @@ const user = computed(() => authStore.user)
 /** 当前激活的菜单路径，与路由 path 保持一致 */
 const activeMenu = computed(() => route.path)
 
+/** 当前选中的领域对象（含 color + role_codes） */
+const currentDomain = computed(() => authStore.domains.find(d => d.domain_id === authStore.currentDomainId))
+
+/** 当前选中领域的标识色，默认 #3b82f6（fallback，后端迁移完成前也能显示） */
+const currentDomainColor = computed(() => currentDomain.value?.color || '#3b82f6')
+
 /** 当前选中的领域名称，用于 Header 领域切换器显示 */
-const currentDomainName = computed(() => {
-  const domain = authStore.domains.find(d => d.domain_id === authStore.currentDomainId)
-  return domain?.domain_name || ''
-})
+const currentDomainName = computed(() => currentDomain.value?.domain_name || '')
+
+/** 当前领域按钮的选中态：通过 CSS 变量传递领域色，供圆点光晕/选中态复用 */
+const domainSwitcherTriggerStyle = computed<Record<string, string>>(() => ({
+  '--domain-color': currentDomainColor.value,
+  '--domain-color-soft': hexToRgba(currentDomainColor.value, 0.14),
+}))
+
+/** 领域圆点样式：实心圆点 + 同色低透明度光晕*/
+function domainDotStyle(color?: string) {
+  const c = color || '#3b82f6'
+  return {
+    background: c,
+    boxShadow: `0 0 0 3px ${hexToRgba(c, 0.14)}`,
+  }
+}
+
+/** 领域下拉项行样式：当前领域行注入领域色变量，供选中底色/文字/勾选图标复用 */
+function domainDropdownItemStyle(domain: { domain_id: number; color: string }) {
+  if (domain.domain_id !== authStore.currentDomainId) return {}
+  const color = domain.color || '#3b82f6'
+  return {
+    '--item-color': color,
+    '--item-color-soft': hexToRgba(color, 0.1),
+  }
+}
+
+/** 角色标签配色：system_admin 绿、domain_admin 紫、user 灰、其他青色（浅色主题柔和配色） */
+const ROLE_TAG_COLORS: Record<string, { text: string; bg: string; border: string; label: string }> = {
+  system_admin: { text: '#15803d', bg: 'rgba(16,185,129,0.1)', border: 'rgba(16,185,129,0.25)', label: '管理员' },
+  domain_admin: { text: '#7c3aed', bg: 'rgba(139,92,246,0.1)', border: 'rgba(139,92,246,0.25)', label: '域管理' },
+  user:         { text: '#475569', bg: 'rgba(100,116,139,0.1)', border: 'rgba(100,116,139,0.2)', label: '只读' },
+}
+
+function roleLabel(code: string): string {
+  return ROLE_TAG_COLORS[code]?.label || code
+}
+
+function domainRoleTagStyle(code: string) {
+  const t = ROLE_TAG_COLORS[code] || { text: '#0891b2', bg: 'rgba(6,182,212,0.1)', border: 'rgba(6,182,212,0.25)' }
+  return {
+    color: t.text,
+    background: t.bg,
+    borderColor: t.border,
+  }
+}
+
+/** hex(#rrggbb) → rgba(r,g,b,a)，用于当前领域行 alpha 背景 */
+function hexToRgba(hex: string, alpha: number): string {
+  const h = hex.replace('#', '')
+  const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h
+  const r = parseInt(full.substring(0, 2), 16)
+  const g = parseInt(full.substring(2, 4), 16)
+  const b = parseInt(full.substring(4, 6), 16)
+  return `rgba(${r},${g},${b},${alpha})`
+}
 
 /** 根据用户权限过滤后的可见顶级菜单项列表 */
 const visibleMenus = computed(() => {
@@ -361,6 +463,24 @@ const handleCommand = (command: string) => {
  */
 async function handleSwitchDomain(domainId: number) {
   await authStore.switchDomain(domainId)
+}
+
+/**
+ * 标记某领域为下次登录默认领域。
+ * 后端事务性地把 (user_id, target_domain_id) 的 is_default 置 1，其他置 0。
+ * 成功后本地 domains 列表里对应条目的 is_default 字段更新，UI 同步反映。
+ */
+async function handleSetDefault(domainId: number) {
+  try {
+    await setDefaultDomainAPI(domainId)
+    // 本地同步更新 is_default 标记（避免重新登录才能看到星标变化）
+    authStore.domains.forEach(d => {
+      d.is_default = d.domain_id === domainId
+    })
+    ElMessage.success('已设为下次登录默认领域')
+  } catch (err) {
+    ElMessage.error((err as Error)?.message || '设置失败')
+  }
 }
 
 /** 窗口 resize 事件处理：同步更新视口宽度 */
@@ -615,27 +735,172 @@ onUnmounted(() => {
   gap: var(--space-4);
 }
 
-/* 领域切换器 */
+/* 领域切换器：胶囊触发器 + 浅色下拉面板，领域色仅用于圆点光晕与选中态点缀 */
 .domain-switcher {
   cursor: pointer;
 }
 
 .domain-switcher-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-default);
-  transition: all 0.2s ease;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out);
 }
 
 .domain-switcher-trigger:hover {
-  color: var(--accent-primary);
-  border-color: var(--accent-primary);
+  background: var(--bg-tertiary);
+  border-color: var(--border-strong);
+}
+
+.domain-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.domain-trigger-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.domain-trigger-arrow {
+  font-size: 12px;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.domain-switcher:hover .domain-trigger-arrow {
+  transform: translateY(1px);
+}
+
+/* 覆盖 el-dropdown popper 默认内边距/边框，让自绘面板作为唯一容器，避免双层边框 */
+:global(.domain-switcher-popper.el-popper) {
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.domain-dropdown-panel {
+  min-width: 232px;
+  padding: 6px;
+}
+
+.domain-dropdown-header {
+  padding: 6px 10px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.domain-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.domain-dropdown-item:hover:not(.is-current) {
+  background: var(--bg-tertiary);
+}
+
+.domain-dropdown-item.is-current {
+  background: var(--item-color-soft, var(--bg-tertiary));
+  cursor: default;
+}
+
+.domain-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.domain-name {
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.domain-dropdown-item.is-current .domain-name {
+  color: var(--item-color, var(--accent-primary));
+  font-weight: 600;
+}
+
+.domain-role-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid;
+  white-space: nowrap;
+}
+
+/* 当前领域勾选图标 */
+.domain-check {
+  font-size: 13px;
+  color: var(--item-color, var(--accent-primary));
+}
+
+/* 已设为默认领域（实心星） */
+.domain-default-badge {
+  font-size: 12px;
+  color: var(--accent-warning);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.domain-default-badge:hover {
+  transform: scale(1.15);
+}
+
+/* 设为默认入口（空心星），默认弱化显示，悬停行时提亮 */
+.domain-set-default-btn {
+  font-size: 12px;
+  color: var(--text-muted);
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.domain-dropdown-item:hover .domain-set-default-btn {
+  opacity: 1;
+}
+
+.domain-set-default-btn:hover {
+  color: var(--accent-warning);
+}
+
+/* 右侧容器：角色标签 + 选中/默认图标的对齐 */
+.domain-dropdown-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Header 右侧按钮组 */

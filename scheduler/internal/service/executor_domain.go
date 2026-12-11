@@ -165,6 +165,35 @@ func (s *ExecutorDomainService) IsExecutorInDomain(ctx context.Context, executor
 	return count > 0, nil
 }
 
+// IsExecutorAccessibleInDomain 判断执行器是否分配给指定领域（全局执行器视为可见）。
+func (s *ExecutorDomainService) IsExecutorAccessibleInDomain(ctx context.Context, executorID int64, domainID int64) (bool, error) {
+	query := `
+		SELECT COUNT(*)
+		FROM bdopsflow_executors e
+		LEFT JOIN bdopsflow_domain_executors de ON e.id = de.executor_id AND de.domain_id = ?
+		WHERE e.id = ? AND (de.domain_id IS NOT NULL OR e.is_global = 1)
+	`
+	stmt := rqlite.ParameterizedStatement{
+		Query:     query,
+		Arguments: []interface{}{domainID, executorID},
+	}
+	qr, err := s.db.QueryOneParameterized(stmt)
+	if err != nil {
+		return false, err
+	}
+	if qr.Err != nil {
+		return false, qr.Err
+	}
+	if !qr.Next() {
+		return false, nil
+	}
+	row, err := qr.Slice()
+	if err != nil {
+		return false, err
+	}
+	return rowInt64(row[0]) > 0, nil
+}
+
 // GetDomainExecutors 获取指定领域的所有执行器
 func (s *ExecutorDomainService) GetDomainExecutors(ctx context.Context, domainID int64) ([]*model.Executor, error) {
 	query := `
@@ -282,11 +311,17 @@ func (s *ExecutorDomainService) GetExecutorDomainCount(ctx context.Context, exec
 }
 
 // GetAssignedTasksForExecutor 获取绑定到指定执行器的任务数量
-func (s *ExecutorDomainService) GetAssignedTasksForExecutor(ctx context.Context, executorDBID int64) (int64, error) {
+func (s *ExecutorDomainService) GetAssignedTasksForExecutor(ctx context.Context, executorDBID int64, domainID ...int64) (int64, error) {
 	query := `SELECT COUNT(*) FROM bdopsflow_tasks WHERE assigned_executor_id = ?`
+	args := []interface{}{executorDBID}
+	// 按当前领域隔离：只统计当前领域的任务
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{executorDBID},
+		Arguments: args,
 	}
 	qr, err := s.db.QueryOneParameterized(stmt)
 	if err != nil {
@@ -308,11 +343,18 @@ func (s *ExecutorDomainService) GetAssignedTasksForExecutor(ctx context.Context,
 }
 
 // GetAssignedTaskNamesForExecutor 获取绑定到指定执行器的任务名称列表
-func (s *ExecutorDomainService) GetAssignedTaskNamesForExecutor(ctx context.Context, executorDBID int64) ([]string, error) {
-	query := `SELECT name FROM bdopsflow_tasks WHERE assigned_executor_id = ? ORDER BY name`
+func (s *ExecutorDomainService) GetAssignedTaskNamesForExecutor(ctx context.Context, executorDBID int64, domainID ...int64) ([]string, error) {
+	query := `SELECT name FROM bdopsflow_tasks WHERE assigned_executor_id = ?`
+	args := []interface{}{executorDBID}
+	// 按当前领域隔离：只返回当前领域的任务名称
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
+	query += " ORDER BY name"
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{executorDBID},
+		Arguments: args,
 	}
 	qr, err := s.db.QueryOneParameterized(stmt)
 	if err != nil {

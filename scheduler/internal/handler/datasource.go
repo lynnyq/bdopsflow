@@ -65,10 +65,8 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 	}
 
 	if isAdmin {
-		var queryDomainID int64
-		if d := c.Query("domain_id"); d != "" {
-			queryDomainID, _ = strconv.ParseInt(d, 10, 64)
-		}
+		// 按当前领域隔离：系统管理员也只查询当前领域的数据源
+		queryDomainID := currentDomainID(c)
 		datasources, total, err := h.dsService.Get(c.Request.Context(), queryDomainID, dsType, page, pageSize, search)
 		if err != nil {
 			Fail(c, CodeQueryError, "获取数据源列表失败")
@@ -97,16 +95,12 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 		return
 	}
 
-	userDomainIDs, _ := h.permSvc.GetUserDomainIDs(c.Request.Context(), uID)
+	// 按当前领域隔离：普通用户只查询当前领域的数据源
+	domainID := currentDomainID(c)
 
 	var domainDatasources []*model.Datasource
-	if len(userDomainIDs) > 0 {
-		for _, dID := range userDomainIDs {
-			dsList, _, dsErr := h.dsService.Get(c.Request.Context(), dID, dsType, 1, 10000, search)
-			if dsErr == nil {
-				domainDatasources = append(domainDatasources, dsList...)
-			}
-		}
+	if dsList, _, dsErr := h.dsService.Get(c.Request.Context(), domainID, dsType, 1, 10000, search); dsErr == nil {
+		domainDatasources = append(domainDatasources, dsList...)
 	}
 
 	permDatasourceIDs, _ := h.instancePermSvc.GetUserDatasourceIDs(c.Request.Context(), uID, "read")
@@ -123,7 +117,7 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 		if !seen[dsID] {
 			seen[dsID] = true
 			ds, dsErr := h.dsService.GetByID(c.Request.Context(), dsID)
-			if dsErr == nil && ds != nil {
+			if dsErr == nil && ds != nil && ds.DomainID == domainID {
 				// 按 search 关键字过滤（名称匹配，大小写不敏感）
 				if search == "" || (ds.Name != "" && strings.Contains(strings.ToLower(ds.Name), strings.ToLower(search))) {
 					filtered = append(filtered, ds)
@@ -163,6 +157,20 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 	})
 }
 
+// ensureDatasourceInDomain 校验数据源是否属于当前领域。
+func (h *DatasourceHandler) ensureDatasourceInDomain(c *gin.Context, id int64) bool {
+	ds, err := h.dsService.GetByID(c.Request.Context(), id)
+	if err != nil {
+		NotFound(c, "数据源不存在")
+		return false
+	}
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return false
+	}
+	return true
+}
+
 func (h *DatasourceHandler) Get(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -172,6 +180,10 @@ func (h *DatasourceHandler) Get(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), id)
 	if err != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -229,6 +241,19 @@ func (h *DatasourceHandler) Create(c *gin.Context) {
 		req.AuthType = "simple"
 	}
 
+	// 按当前领域隔离：数据源只能创建到当前领域
+	domainID := currentDomainID(c)
+	if domainID > 0 && req.DomainID > 0 && req.DomainID != domainID {
+		Forbidden(c, "cannot create datasource in another domain")
+		return
+	}
+	if domainID <= 0 {
+		domainID = req.DomainID
+	}
+	if domainID <= 0 {
+		domainID = 1
+	}
+
 	isEnabled := true
 	if req.IsEnabled != nil {
 		isEnabled = *req.IsEnabled
@@ -258,7 +283,7 @@ func (h *DatasourceHandler) Create(c *gin.Context) {
 		Name: req.Name, Type: req.Type, Host: req.Host, Port: req.Port,
 		Path: req.Path, Database: req.Database, Username: req.Username,
 		Password: req.Password, AuthType: req.AuthType, Config: req.Config,
-		Description: req.Description, DomainID: req.DomainID,
+		Description: req.Description, DomainID: domainID,
 		IsEnabled: isEnabled, AllowWriteSQL: allowWriteSQL,
 		ConnectionMode: req.ConnectionMode,
 		ZkHosts:        req.ZkHosts,
@@ -329,6 +354,11 @@ func (h *DatasourceHandler) Update(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), id)
 	if err != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	// 按当前领域隔离：不能更新其他领域的数据源
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -418,8 +448,16 @@ func (h *DatasourceHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	// 先获取数据源名称用于审计日志
-	ds, _ := h.dsService.GetByID(c.Request.Context(), id)
+	// 先获取数据源名称用于审计日志，同时校验领域
+	ds, dsErr := h.dsService.GetByID(c.Request.Context(), id)
+	if dsErr != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return
+	}
 
 	if err := h.dsService.Delete(c.Request.Context(), id); err != nil {
 		slog.Error("failed to delete datasource", "id", id, "error", err)
@@ -448,6 +486,11 @@ func (h *DatasourceHandler) TestConnection(c *gin.Context) {
 	// 确保测试失败时审计日志仍能记录数据源名称。
 	ds, err := h.dsService.GetByID(c.Request.Context(), id)
 	if err != nil {
+		NotFound(c, "数据源不存在")
+		return
+	}
+	// 按当前领域隔离：不能测试其他领域的数据源
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -556,6 +599,9 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 		BadRequest(c, "无效的数据源ID")
 		return
 	}
+	if !h.ensureDatasourceInDomain(c, dsID) {
+		return
+	}
 
 	userID, _ := c.Get("user_id")
 	var grantUID int64
@@ -606,6 +652,9 @@ func (h *DatasourceHandler) RevokePermission(c *gin.Context) {
 
 	// 提取数据源 ID 用于审计（从路径参数获取，路径为 /api/datasources/:id/permissions/:perm_id）
 	dsID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	if dsID <= 0 || !h.ensureDatasourceInDomain(c, dsID) {
+		return
+	}
 
 	if err := h.dsService.RevokePermission(c.Request.Context(), permID); err != nil {
 		Fail(c, CodeQueryError, "撤销权限失败")
@@ -643,6 +692,9 @@ func (h *DatasourceHandler) UpdatePermission(c *gin.Context) {
 
 	// 提取数据源 ID 用于审计
 	dsID, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	if dsID <= 0 || !h.ensureDatasourceInDomain(c, dsID) {
+		return
+	}
 
 	if err := h.dsService.UpdatePermission(c.Request.Context(), permID, req.PermissionType); err != nil {
 		if err == datasource.ErrPermissionNotFound {
@@ -666,6 +718,9 @@ func (h *DatasourceHandler) GetPermissions(c *gin.Context) {
 	dsID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		BadRequest(c, "无效的数据源ID")
+		return
+	}
+	if !h.ensureDatasourceInDomain(c, dsID) {
 		return
 	}
 

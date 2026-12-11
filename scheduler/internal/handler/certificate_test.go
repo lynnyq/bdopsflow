@@ -13,15 +13,12 @@ import (
 // === NewCertificateHandler 测试 ===
 
 func TestNewCertificateHandler(t *testing.T) {
-	h := NewCertificateHandler(nil, nil)
+	h := NewCertificateHandler(nil)
 	if h == nil {
 		t.Fatal("expected non-nil handler")
 	}
 	if h.certSvc != nil {
 		t.Errorf("expected nil certSvc, got %v", h.certSvc)
-	}
-	if h.permSvc != nil {
-		t.Errorf("expected nil permSvc, got %v", h.permSvc)
 	}
 }
 

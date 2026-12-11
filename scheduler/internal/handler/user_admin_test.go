@@ -12,6 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
+	"github.com/lynnyq/bdopsflow/scheduler/internal/service"
+	"github.com/lynnyq/bdopsflow/scheduler/pkg/database"
+	rqlite "github.com/rqlite/gorqlite"
 )
 
 func init() {
@@ -321,7 +324,7 @@ func TestUserAdminHandler_CreateUser_MissingRequiredFields(t *testing.T) {
 		{
 			name: "missing password",
 			body: map[string]interface{}{
-				"username": "testuser",
+				"username":  "testuser",
 				"real_name": "test",
 			},
 		},
@@ -927,5 +930,143 @@ func TestUserAdminHandler_ResetUserPassword_InvalidJSON(t *testing.T) {
 	}
 	if resp.Code != CodeBadRequest {
 		t.Errorf("expected code %d, got %d", CodeBadRequest, resp.Code)
+	}
+}
+
+// === 用户管理领域隔离测试 ===
+
+// newDomainIsolatedHandler 构造一个领域管理员场景的 handler。
+// isUserInDomainCount 为 IsUserInDomain 查询返回的 COUNT 值。
+func newDomainIsolatedHandler(isUserInDomainCount int64) *UserAdminHandler {
+	db := &service.MockDB{
+		QueryResult: database.NewQueryResultWithRows([][]interface{}{{isUserInDomainCount}}),
+	}
+	return NewUserAdminHandler(service.NewUserAdminService(db, service.NewPermissionService(db, nil), nil))
+}
+
+// newDomainAdminContext 构造领域管理员（非系统管理员）请求上下文
+func newDomainAdminContext(w *httptest.ResponseRecorder, targetID string, body []byte) *gin.Context {
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = gin.Params{{Key: "id", Value: targetID}}
+	c.Set("user_id", int64(10))
+	c.Set("role", "domain_admin")
+	c.Set("current_domain_id", int64(1))
+	return c
+}
+
+// TestUserAdminHandler_CrossDomain_Forbidden 测试领域管理员无法查看/管理其他领域用户
+func TestUserAdminHandler_CrossDomain_Forbidden(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	body := []byte(`{"new_password":"newpass123"}`)
+	tests := []struct {
+		name   string
+		invoke func(h *UserAdminHandler, c *gin.Context)
+	}{
+		{"GetUser", func(h *UserAdminHandler, c *gin.Context) { h.GetUser(c) }},
+		{"DeleteUser", func(h *UserAdminHandler, c *gin.Context) { h.DeleteUser(c) }},
+		{"ResetUserPassword", func(h *UserAdminHandler, c *gin.Context) { h.ResetUserPassword(c) }},
+		{"UpdateUser", func(h *UserAdminHandler, c *gin.Context) {
+			c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewReader([]byte(`{"username":"bob","email":"b@b.com","is_active":true}`)))
+			c.Request.Header.Set("Content-Type", "application/json")
+			h.UpdateUser(c)
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// COUNT=0 表示目标用户不属于当前领域
+			h := newDomainIsolatedHandler(0)
+			w := httptest.NewRecorder()
+			c := newDomainAdminContext(w, "2", body)
+
+			tt.invoke(h, c)
+
+			var resp Response
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("failed to parse response: %v", err)
+			}
+			if resp.Code != CodeForbidden {
+				t.Errorf("expected code %d for cross-domain access, got %d", CodeForbidden, resp.Code)
+			}
+		})
+	}
+}
+
+// TestUserAdminHandler_CurrentDomain_Allowed 测试当前领域用户不会被领域校验拦截
+func TestUserAdminHandler_CurrentDomain_Allowed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	db := &service.MockDB{
+		QueryResults: []rqlite.QueryResult{
+			database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // IsUserInDomain: 属于当前领域
+			database.NewQueryResultWithRows(nil),                         // GetUserByID: 用户不存在
+		},
+	}
+	h := NewUserAdminHandler(service.NewUserAdminService(db, nil, nil))
+
+	w := httptest.NewRecorder()
+	c := newDomainAdminContext(w, "2", []byte(`{"new_password":"newpass123"}`))
+
+	h.ResetUserPassword(c)
+
+	var resp Response
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+	if resp.Code == CodeForbidden {
+		t.Errorf("current domain user should not be forbidden, got code %d", resp.Code)
+	}
+	if resp.Code != CodeNotFound {
+		t.Errorf("expected code %d, got %d", CodeNotFound, resp.Code)
+	}
+}
+
+// TestUserAdminHandler_ListUsersByDomain_NonAdminForced 测试非系统管理员查询时忽略请求中的其他领域
+func TestUserAdminHandler_ListUsersByDomain_NonAdminForced(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	emptyRows := database.NewQueryResultWithRows(nil)
+	db := &service.MockDB{
+		QueryResults: []rqlite.QueryResult{
+			database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // IsSystemAdminCheck: 非系统管理员
+			emptyRows, // GetUsersByDomain
+			emptyRows, // BatchGetUserRoleIDs
+			emptyRows, // BatchGetUserDomainIDs
+			emptyRows, // BatchGetUserRoleCodes
+			emptyRows, // getDomainNameMap
+		},
+	}
+	h := NewUserAdminHandler(service.NewUserAdminService(db, service.NewPermissionService(db, nil), nil))
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/?domain_id=99", nil)
+	c.Set("user_id", int64(10))
+	c.Set("current_domain_id", int64(1))
+
+	h.ListUsersByDomain(c)
+
+	// 断言查询使用的是当前领域（1）而不是请求参数指定的领域（99）
+	found := false
+	for _, stmt := range db.QueryStmts {
+		if len(stmt.Arguments) > 0 {
+			if dID, ok := stmt.Arguments[0].(int64); ok && dID == 1 {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("expected query filtered by current domain 1, but not found")
+	}
+
+	var resp Response
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+	if resp.Code != CodeSuccess {
+		t.Errorf("expected code %d, got %d", CodeSuccess, resp.Code)
 	}
 }

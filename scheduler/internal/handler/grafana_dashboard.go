@@ -22,7 +22,7 @@ func NewGrafanaDashboardHandler(svc *service.GrafanaDashboardService) *GrafanaDa
 
 // ListEnabled 列出启用的图表（Dashboard 嵌入用，所有登录用户可访问）
 func (h *GrafanaDashboardHandler) ListEnabled(c *gin.Context) {
-	items, err := h.svc.ListEnabled(c.Request.Context())
+	items, err := h.svc.ListEnabled(c.Request.Context(), currentDomainID(c))
 	if err != nil {
 		slog.Error("GrafanaDashboardHandler.ListEnabled: failed", "error", err)
 		FailFromError(c, err)
@@ -36,7 +36,7 @@ func (h *GrafanaDashboardHandler) ListEnabled(c *gin.Context) {
 
 // ListAll 列出全部图表（管理页用）
 func (h *GrafanaDashboardHandler) ListAll(c *gin.Context) {
-	items, err := h.svc.ListAll(c.Request.Context())
+	items, err := h.svc.ListAll(c.Request.Context(), currentDomainID(c))
 	if err != nil {
 		slog.Error("GrafanaDashboardHandler.ListAll: failed", "error", err)
 		FailFromError(c, err)
@@ -55,7 +55,7 @@ func (h *GrafanaDashboardHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	item, err := h.svc.GetByID(c.Request.Context(), id)
+	item, err := h.svc.GetByID(c.Request.Context(), id, currentDomainID(c))
 	if err != nil {
 		if errors.Is(err, service.ErrGrafanaDashboardNotFound) {
 			NotFound(c, "图表不存在")
@@ -108,6 +108,7 @@ func (h *GrafanaDashboardHandler) Create(c *gin.Context) {
 		HeightPx:    heightPx,
 		SortOrder:   req.SortOrder,
 		Enabled:     enabled,
+		DomainID:    currentDomainID(c),
 	}
 
 	created, err := h.svc.Create(c.Request.Context(), d)
@@ -158,7 +159,7 @@ func (h *GrafanaDashboardHandler) Update(c *gin.Context) {
 		Enabled:     enabled,
 	}
 
-	if err := h.svc.Update(c.Request.Context(), id, d); err != nil {
+	if err := h.svc.Update(c.Request.Context(), id, d, currentDomainID(c)); err != nil {
 		if errors.Is(err, service.ErrGrafanaDashboardNotFound) {
 			NotFound(c, "图表不存在")
 			return
@@ -177,7 +178,7 @@ func (h *GrafanaDashboardHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
+	if err := h.svc.Delete(c.Request.Context(), id, currentDomainID(c)); err != nil {
 		if errors.Is(err, service.ErrGrafanaDashboardNotFound) {
 			NotFound(c, "图表不存在")
 			return
@@ -201,7 +202,7 @@ func (h *GrafanaDashboardHandler) Reorder(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Reorder(c.Request.Context(), req.Items); err != nil {
+	if err := h.svc.Reorder(c.Request.Context(), req.Items, currentDomainID(c)); err != nil {
 		slog.Error("GrafanaDashboardHandler.Reorder: failed", "error", err)
 		FailFromError(c, err)
 		return

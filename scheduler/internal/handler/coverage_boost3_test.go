@@ -102,10 +102,10 @@ func TestDefaultDBName_EdgeCases(t *testing.T) {
 // TestIsSelectOnly_EdgeCases_V2 补充 PRAGMA 和更多 SQL 类型
 func TestIsSelectOnly_EdgeCases_V2(t *testing.T) {
 	tests := []struct {
-		name         string
-		sql          string
-		allowWrite   bool
-		want         bool
+		name       string
+		sql        string
+		allowWrite bool
+		want       bool
 	}{
 		{"PRAGMA 表查询", "PRAGMA table_info(users)", false, true},
 		{"PRAGMA 不带参数", "PRAGMA database_list", false, true},
@@ -377,9 +377,9 @@ func TestCertificateHandler_Delete_NilService(t *testing.T) {
 // TestCertificateHandler_List_PageSizeBoundaries 测试分页边界
 func TestCertificateHandler_List_PageSizeBoundaries(t *testing.T) {
 	tests := []struct {
-		name         string
-		page         string
-		pageSize     string
+		name     string
+		page     string
+		pageSize string
 	}{
 		{"page=0 应重置为1", "0", "10"},
 		{"page=-1 应重置为1", "-1", "10"},
@@ -424,8 +424,8 @@ func TestCertificateHandler_List_PageSizeBoundaries(t *testing.T) {
 // TestDatasourceHandler_RevokePermission_InvalidPermID 测试无效的权限 ID
 func TestDatasourceHandler_RevokePermission_InvalidPermID(t *testing.T) {
 	tests := []struct {
-		name    string
-		permID  string
+		name   string
+		permID string
 	}{
 		{"非数字", "abc"},
 		{"浮点数", "1.5"},
@@ -747,7 +747,7 @@ func TestDatasourceToMap_WithAllFields(t *testing.T) {
 		ConnectionMode: "standard", ZkHosts: "zk1:2181",
 		ZkPath: "/hbase", RqliteHosts: "rq1:4001",
 		UserPermission: "manage",
-		LastTestAt: &now, CreatedBy: &createdBy, UpdatedBy: &updatedBy,
+		LastTestAt:     &now, CreatedBy: &createdBy, UpdatedBy: &updatedBy,
 	}
 
 	m := h.datasourceToMap(ds)
@@ -1338,10 +1338,10 @@ func TestExtractUserID_EdgeCases(t *testing.T) {
 // TestParseIDParam_EdgeCases 补充 parseIDParam 边界用例
 func TestParseIDParam_EdgeCases(t *testing.T) {
 	tests := []struct {
-		name        string
-		paramValue  string
-		wantID      int64
-		wantOK      bool
+		name       string
+		paramValue string
+		wantID     int64
+		wantOK     bool
 	}{
 		{"有效正整数", "123", 123, true},
 		{"零值", "0", 0, true},
@@ -1498,60 +1498,60 @@ func stringIndexOf(s, substr string) int {
 // TestGetUserFriendlyError_AdditionalCases 补充 getUserFriendlyError 用例
 func TestGetUserFriendlyError_AdditionalCases(t *testing.T) {
 	tests := []struct {
-		name        string
-		err         error
-		operation   string
-		wantMsg     string
-		wantCode    int
+		name      string
+		err       error
+		operation string
+		wantMsg   string
+		wantCode  int
 	}{
 		{
-			name:        "UNIQUE constraint 用户名（大小写混合）",
-			err:         errFmt("UNIQUE constraint failed: users.username"),
-			operation:   "CreateUser",
-			wantMsg:     "用户名已存在",
-			wantCode:    CodeBadRequest,
+			name:      "UNIQUE constraint 用户名（大小写混合）",
+			err:       errFmt("UNIQUE constraint failed: users.username"),
+			operation: "CreateUser",
+			wantMsg:   "用户名已存在",
+			wantCode:  CodeBadRequest,
 		},
 		{
-			name:        "UNIQUE constraint 邮箱",
-			err:         errFmt("UNIQUE constraint failed: users.email"),
-			operation:   "UpdateUser",
-			wantMsg:     "邮箱已被使用",
-			wantCode:    CodeBadRequest,
+			name:      "UNIQUE constraint 邮箱",
+			err:       errFmt("UNIQUE constraint failed: users.email"),
+			operation: "UpdateUser",
+			wantMsg:   "邮箱已被使用",
+			wantCode:  CodeBadRequest,
 		},
 		{
-			name:        "UNIQUE constraint 其他字段",
-			err:         errFmt("UNIQUE constraint failed: roles.code"),
-			operation:   "CreateRole",
-			wantMsg:     "数据已存在，请检查后重试",
-			wantCode:    CodeBadRequest,
+			name:      "UNIQUE constraint 其他字段",
+			err:       errFmt("UNIQUE constraint failed: roles.code"),
+			operation: "CreateRole",
+			wantMsg:   "数据已存在，请检查后重试",
+			wantCode:  CodeBadRequest,
 		},
 		{
-			name:        "FOREIGN KEY constraint",
-			err:         errFmt("FOREIGN KEY constraint failed"),
-			operation:   "DeleteUser",
-			wantMsg:     "关联数据不存在，请检查输入",
-			wantCode:    CodeBadRequest,
+			name:      "FOREIGN KEY constraint",
+			err:       errFmt("FOREIGN KEY constraint failed"),
+			operation: "DeleteUser",
+			wantMsg:   "关联数据不存在，请检查输入",
+			wantCode:  CodeBadRequest,
 		},
 		{
-			name:        "NOT NULL constraint",
-			err:         errFmt("NOT NULL constraint failed: users.real_name"),
-			operation:   "UpdateUser",
-			wantMsg:     "缺少必填字段",
-			wantCode:    CodeBadRequest,
+			name:      "NOT NULL constraint",
+			err:       errFmt("NOT NULL constraint failed: users.real_name"),
+			operation: "UpdateUser",
+			wantMsg:   "缺少必填字段",
+			wantCode:  CodeBadRequest,
 		},
 		{
-			name:        "nil error 返回默认错误",
-			err:         nil,
-			operation:   "TestOp",
-			wantMsg:     "操作失败，请稍后重试",
-			wantCode:    CodeInternalError,
+			name:      "nil error 返回默认错误",
+			err:       nil,
+			operation: "TestOp",
+			wantMsg:   "操作失败，请稍后重试",
+			wantCode:  CodeInternalError,
 		},
 		{
-			name:        "其他未知错误返回 500",
-			err:         errFmt("database is locked"),
-			operation:   "DeleteUser",
-			wantMsg:     "操作失败，请稍后重试",
-			wantCode:    CodeInternalError,
+			name:      "其他未知错误返回 500",
+			err:       errFmt("database is locked"),
+			operation: "DeleteUser",
+			wantMsg:   "操作失败，请稍后重试",
+			wantCode:  CodeInternalError,
 		},
 	}
 

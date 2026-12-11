@@ -805,3 +805,135 @@ func TestParseInt64_V2(t *testing.T) {
 
 // 确保 mockCovDB 实现了 database.DB 接口
 var _ database.DB = (*mockCovDB)(nil)
+
+// mockDomainResolver 实现 DomainResolver 接口，用于校验 current_domain_id 回退逻辑
+type mockDomainResolver struct {
+	resolveFn func(ctx context.Context, userID, domainID int64) (int64, error)
+}
+
+func (m *mockDomainResolver) ResolveEffectiveDomain(ctx context.Context, userID, domainID int64) (int64, error) {
+	return m.resolveFn(ctx, userID, domainID)
+}
+
+// TestInjectUserRole_DomainFallback 测试旧 Token 领域失效时的回退行为
+func TestInjectUserRole_DomainFallback(t *testing.T) {
+	t.Run("领域失效时应回退并写入上下文", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		roleSvc := &mockRoleInjector{
+			getUserRoleCodesFn: func(ctx context.Context, userID int64) ([]string, error) {
+				return []string{"user"}, nil
+			},
+		}
+		resolver := &mockDomainResolver{
+			resolveFn: func(ctx context.Context, userID, domainID int64) (int64, error) {
+				return 3, nil
+			},
+		}
+
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Set("user_id", int64(2))
+			c.Set("current_domain_id", int64(2))
+			c.Next()
+		})
+		router.Use(InjectUserRole(roleSvc, resolver))
+
+		var capturedDomain int64
+		router.GET("/test", func(c *gin.Context) {
+			if v, ok := c.Get("current_domain_id"); ok {
+				capturedDomain, _ = v.(int64)
+			}
+			c.JSON(http.StatusOK, gin.H{"message": "ok"})
+		})
+
+		req := httptest.NewRequest("GET", "/test", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("期望状态码 200，实际 %d", w.Code)
+		}
+		if capturedDomain != 3 {
+			t.Errorf("期望回退领域 3，实际 %d", capturedDomain)
+		}
+	})
+
+	t.Run("领域有效时保持不变", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		roleSvc := &mockRoleInjector{
+			getUserRoleCodesFn: func(ctx context.Context, userID int64) ([]string, error) {
+				return []string{"user"}, nil
+			},
+		}
+		resolver := &mockDomainResolver{
+			resolveFn: func(ctx context.Context, userID, domainID int64) (int64, error) {
+				return domainID, nil
+			},
+		}
+
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Set("user_id", int64(2))
+			c.Set("current_domain_id", int64(3))
+			c.Next()
+		})
+		router.Use(InjectUserRole(roleSvc, resolver))
+
+		var capturedDomain int64
+		router.GET("/test", func(c *gin.Context) {
+			if v, ok := c.Get("current_domain_id"); ok {
+				capturedDomain, _ = v.(int64)
+			}
+			c.JSON(http.StatusOK, gin.H{"message": "ok"})
+		})
+
+		req := httptest.NewRequest("GET", "/test", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if capturedDomain != 3 {
+			t.Errorf("期望领域保持 3，实际 %d", capturedDomain)
+		}
+	})
+
+	t.Run("校验出错时不修改上下文并放行", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		roleSvc := &mockRoleInjector{
+			getUserRoleCodesFn: func(ctx context.Context, userID int64) ([]string, error) {
+				return []string{"user"}, nil
+			},
+		}
+		resolver := &mockDomainResolver{
+			resolveFn: func(ctx context.Context, userID, domainID int64) (int64, error) {
+				return 0, errors.New("db error")
+			},
+		}
+
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Set("user_id", int64(2))
+			c.Set("current_domain_id", int64(2))
+			c.Next()
+		})
+		router.Use(InjectUserRole(roleSvc, resolver))
+
+		var capturedDomain int64
+		router.GET("/test", func(c *gin.Context) {
+			if v, ok := c.Get("current_domain_id"); ok {
+				capturedDomain, _ = v.(int64)
+			}
+			c.JSON(http.StatusOK, gin.H{"message": "ok"})
+		})
+
+		req := httptest.NewRequest("GET", "/test", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Errorf("期望状态码 200，实际 %d", w.Code)
+		}
+		if capturedDomain != 2 {
+			t.Errorf("期望领域保持 2，实际 %d", capturedDomain)
+		}
+	})
+}

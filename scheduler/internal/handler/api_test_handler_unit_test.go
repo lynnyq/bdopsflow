@@ -12,7 +12,7 @@ import (
 
 // newTestApiTestHandler 创建用于测试的 ApiTestHandler（services 为 nil，仅测试参数校验路径）
 func newTestApiTestHandler() *ApiTestHandler {
-	return NewApiTestHandler(nil, nil, nil, nil, nil, nil)
+	return NewApiTestHandler(nil, nil, nil, nil, nil)
 }
 
 // setupApiTestContext 创建带请求的测试 gin.Context

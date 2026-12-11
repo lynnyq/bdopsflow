@@ -17,14 +17,30 @@ type Crypto struct {
 }
 
 func NewCrypto(key string) (*Crypto, error) {
-	keyBytes := []byte(key)
-	if len(keyBytes) != 32 {
-		return nil, fmt.Errorf("encryption key must be 32 bytes, got %d", len(keyBytes))
+	keyBytes, err := parseEncryptionKey(key)
+	if err != nil {
+		return nil, err
 	}
 	return &Crypto{
 		currentKey: keyBytes,
 		oldKeys:    nil,
 	}, nil
+}
+
+// parseEncryptionKey 解析加密密钥，兼容两种格式：
+//  1. base64 编码的 32 字节密钥（推荐，随机密钥含不可打印字节，必须编码后存入配置）；
+//  2. 原始 32 字节字符串（向后兼容历史配置与默认值）。
+//
+// 仅当 base64 解码成功且结果恰好为 32 字节时采用解码值，否则按原始字符串校验长度。
+func parseEncryptionKey(key string) ([]byte, error) {
+	if decoded, err := base64.StdEncoding.DecodeString(key); err == nil && len(decoded) == 32 {
+		return decoded, nil
+	}
+	keyBytes := []byte(key)
+	if len(keyBytes) != 32 {
+		return nil, fmt.Errorf("encryption key must be 32 bytes (or a base64-encoded 32-byte key), got %d", len(keyBytes))
+	}
+	return keyBytes, nil
 }
 
 func (c *Crypto) Encrypt(plaintext string) (string, error) {
@@ -100,9 +116,9 @@ func (c *Crypto) decryptWithKey(key []byte, data []byte) (string, error) {
 }
 
 func (c *Crypto) RotateKey(newKey string) error {
-	keyBytes := []byte(newKey)
-	if len(keyBytes) != 32 {
-		return fmt.Errorf("encryption key must be 32 bytes, got %d", len(keyBytes))
+	keyBytes, err := parseEncryptionKey(newKey)
+	if err != nil {
+		return err
 	}
 
 	c.mutex.Lock()

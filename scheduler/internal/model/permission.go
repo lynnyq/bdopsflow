@@ -34,13 +34,14 @@ var resourceNameMap = map[string]string{
 	"log":        "日志管理",
 	"datasource": "数据源管理",
 	"webhook":    "Webhook管理",
+	"api_test":   "接口测试",
 	"audit_log":  "审计日志",
 	"config":     "系统配置",
 }
 
 var resourceOrder = []string{
 	"dashboard", "user", "role", "permission", "domain", "executor",
-	"task", "log", "datasource", "webhook", "audit_log", "config",
+	"task", "log", "datasource", "webhook", "api_test", "audit_log", "config",
 }
 
 // BuildPermissionGroups 从数据库权限列表构建分组

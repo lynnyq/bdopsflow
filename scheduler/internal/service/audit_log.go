@@ -14,7 +14,7 @@ import (
 )
 
 type AuditLogService struct {
-	db           database.DB
+	db            database.DB
 	configService *sysconfig.Service
 }
 
@@ -213,12 +213,19 @@ func (s *AuditLogService) List(ctx context.Context, filter model.AuditLogFilter)
 // （需要编译时启用 SQLITE_ENABLE_UPDATE_DELETE_LIMIT 选项），
 // 因此采用子查询方式：DELETE ... WHERE id IN (SELECT id ... LIMIT N)。
 // 这两种方式在功能上等价，且都能避免一次性删除大量数据导致锁库。
-func (s *AuditLogService) CleanExpired(ctx context.Context, retentionDays int) (int64, error) {
+func (s *AuditLogService) CleanExpired(ctx context.Context, retentionDays int, domainID ...int64) (int64, error) {
 	if retentionDays <= 0 {
 		retentionDays = 90
 	}
 
 	cutoffTime := time.Now().AddDate(0, 0, -retentionDays).Format(DateTimeFormat)
+	// 按当前领域隔离：仅清理指定领域（未指定时保持原有全局行为）
+	domainFilter := ""
+	args := []interface{}{cutoffTime}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		domainFilter = " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 
 	const batchSize = 1000
 	var totalDeleted int64
@@ -232,8 +239,8 @@ func (s *AuditLogService) CleanExpired(ctx context.Context, retentionDays int) (
 
 		// 使用子查询方式分批删除，兼容标准 SQLite 语法（rqlite 不支持 DELETE ... LIMIT）
 		stmt := rqlite.ParameterizedStatement{
-			Query:     `DELETE FROM bdopsflow_audit_logs WHERE id IN (SELECT id FROM bdopsflow_audit_logs WHERE created_at < ? LIMIT 1000)`,
-			Arguments: []interface{}{cutoffTime},
+			Query:     `DELETE FROM bdopsflow_audit_logs WHERE id IN (SELECT id FROM bdopsflow_audit_logs WHERE created_at < ?` + domainFilter + ` LIMIT 1000)`,
+			Arguments: args,
 		}
 
 		result, err := s.db.WriteOneParameterized(stmt)
@@ -279,9 +286,17 @@ func (s *AuditLogService) GetRetentionDays() int {
 // Count 直接执行 COUNT(*) 查询审计日志总数。
 // 与 List 的区别：不查询具体数据行，仅返回 total，性能更优。
 // GetStats handler 应使用此方法而非 List(PageSize:1)。
-func (s *AuditLogService) Count(ctx context.Context) (int64, error) {
+func (s *AuditLogService) Count(ctx context.Context, domainID ...int64) (int64, error) {
+	query := "SELECT COUNT(*) FROM bdopsflow_audit_logs"
+	var args []interface{}
+	// 按当前领域隔离：只统计指定领域的审计日志
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " WHERE domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	countStmt := rqlite.ParameterizedStatement{
-		Query: "SELECT COUNT(*) FROM bdopsflow_audit_logs",
+		Query:     query,
+		Arguments: args,
 	}
 	countQR, err := s.db.QueryOneParameterized(countStmt)
 	if err != nil {

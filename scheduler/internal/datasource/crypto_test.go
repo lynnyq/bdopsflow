@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -10,6 +11,49 @@ func TestNewCrypto_Success(t *testing.T) {
 	crypto, err := NewCrypto(key)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+	if crypto == nil {
+		t.Fatal("expected crypto instance, got nil")
+	}
+}
+
+func TestNewCrypto_Base64EncodedKey(t *testing.T) {
+	// 32 字节随机密钥经 base64 编码后为 44 字符（带 = 填充），配置文件中通常以此形式存储。
+	rawKey := make([]byte, 32)
+	for i := range rawKey {
+		rawKey[i] = byte(i)
+	}
+	encoded := base64.StdEncoding.EncodeToString(rawKey) // 长度 44
+
+	crypto, err := NewCrypto(encoded)
+	if err != nil {
+		t.Fatalf("expected no error for base64 key, got %v", err)
+	}
+	if !strings.HasSuffix(encoded, "=") {
+		t.Fatalf("test fixture should have padding, got %q", encoded)
+	}
+
+	// 加解密往返应成功，证明解码后的 32 字节被正确用作 AES 密钥。
+	plaintext := "base64-key roundtrip"
+	encrypted, err := crypto.Encrypt(plaintext)
+	if err != nil {
+		t.Fatalf("encrypt failed: %v", err)
+	}
+	decrypted, err := crypto.Decrypt(encrypted)
+	if err != nil {
+		t.Fatalf("decrypt failed: %v", err)
+	}
+	if decrypted != plaintext {
+		t.Errorf("expected %q, got %q", plaintext, decrypted)
+	}
+}
+
+func TestNewCrypto_Base64KeyFromConfig(t *testing.T) {
+	// 复现用户配置中的实际密钥值，确保不再报 "got 44" 错误。
+	const keyFromConfig = "38EHg4ZozAdU8mF0iA6M2JB0Pf3Igp3kZ2vNvldugDk="
+	crypto, err := NewCrypto(keyFromConfig)
+	if err != nil {
+		t.Fatalf("expected no error for config base64 key, got %v", err)
 	}
 	if crypto == nil {
 		t.Fatal("expected crypto instance, got nil")

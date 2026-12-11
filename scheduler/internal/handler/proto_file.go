@@ -15,16 +15,14 @@ type ProtoFileHandler struct {
 	protoSvc *service.ProtoService
 	grpcExec *service.GRPCExecutor
 	certSvc  *service.CertificateService
-	permSvc  *service.PermissionService
 }
 
 // NewProtoFileHandler creates a new ProtoFileHandler instance.
-func NewProtoFileHandler(protoSvc *service.ProtoService, grpcExec *service.GRPCExecutor, certSvc *service.CertificateService, permSvc *service.PermissionService) *ProtoFileHandler {
+func NewProtoFileHandler(protoSvc *service.ProtoService, grpcExec *service.GRPCExecutor, certSvc *service.CertificateService) *ProtoFileHandler {
 	return &ProtoFileHandler{
 		protoSvc: protoSvc,
 		grpcExec: grpcExec,
 		certSvc:  certSvc,
-		permSvc:  permSvc,
 	}
 }
 
@@ -46,10 +44,8 @@ func (h *ProtoFileHandler) List(c *gin.Context) {
 		pageSize = 20
 	}
 
-	isAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), uID)
-
 	search := c.Query("search")
-	protoFiles, total, err := h.protoSvc.ListByUser(c.Request.Context(), uID, isAdmin, page, pageSize, search)
+	protoFiles, total, err := h.protoSvc.ListByUser(c.Request.Context(), uID, false, currentDomainID(c), page, pageSize, search)
 	if err != nil {
 		slog.Error("failed to list proto files", "user_id", uID, "error", err)
 		Fail(c, CodeQueryError, "获取Proto文件列表失败")
@@ -102,6 +98,7 @@ func (h *ProtoFileHandler) Create(c *gin.Context) {
 		Name:         req.Name,
 		Content:      req.Content,
 		Dependencies: depJSON,
+		DomainID:     currentDomainID(c),
 		CreatedBy:    uID,
 	}
 
@@ -132,12 +129,8 @@ func (h *ProtoFileHandler) Get(c *gin.Context) {
 	}
 
 	pf, err := h.protoSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
+	if err != nil || pf.DomainID != currentDomainID(c) {
 		NotFound(c, "Proto文件不存在")
-		return
-	}
-
-	if !checkOwnership(c, h.permSvc, pf.CreatedBy) {
 		return
 	}
 
@@ -163,12 +156,8 @@ func (h *ProtoFileHandler) Update(c *gin.Context) {
 	}
 
 	pf, err := h.protoSvc.GetByID(c.Request.Context(), id)
-	if err != nil {
+	if err != nil || pf.DomainID != currentDomainID(c) {
 		NotFound(c, "Proto文件不存在")
-		return
-	}
-
-	if !checkOwnership(c, h.permSvc, pf.CreatedBy) {
 		return
 	}
 
@@ -221,24 +210,9 @@ func (h *ProtoFileHandler) Delete(c *gin.Context) {
 
 	pf, getErr := h.protoSvc.GetByID(c.Request.Context(), id)
 
-	userID := extractUserID(c)
-	isAdmin := false
-	if userID > 0 {
-		adminCheck, adminErr := h.permSvc.IsSystemAdmin(c.Request.Context(), userID)
-		if adminErr == nil {
-			isAdmin = adminCheck
-		}
-	}
-
-	if !isAdmin {
-		if getErr != nil {
-			NotFound(c, "Proto文件不存在")
-			return
-		}
-		if pf.CreatedBy != userID {
-			Forbidden(c, "无权删除该Proto文件")
-			return
-		}
+	if getErr != nil || pf.DomainID != currentDomainID(c) {
+		NotFound(c, "Proto文件不存在")
+		return
 	}
 
 	if err := h.protoSvc.Delete(c.Request.Context(), id); err != nil {

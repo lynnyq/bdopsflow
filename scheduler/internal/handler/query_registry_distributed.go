@@ -44,7 +44,7 @@ type redisQueryState struct {
 
 // redisCancelCommand 跨节点取消指令
 type redisCancelCommand struct {
-	QueryID string `json:"query_id"`
+	QueryID  string `json:"query_id"`
 	FromNode string `json:"from_node"`
 }
 
@@ -320,8 +320,8 @@ func (r *DistributedQueryRegistry) Cancel(queryID string) bool {
 	// 查询在其他节点执行，通过 Redis Pub/Sub 发送取消指令
 	if state.NodeID != "" && state.NodeID != r.nodeID {
 		cmd := redisCancelCommand{
-			QueryID:   queryID,
-			FromNode:  r.nodeID,
+			QueryID:  queryID,
+			FromNode: r.nodeID,
 		}
 		r.publishCancelCommand(context.Background(), &cmd)
 		slog.Info("published cross-node cancel command", "query_id", queryID, "target_node", state.NodeID, "from_node", r.nodeID)

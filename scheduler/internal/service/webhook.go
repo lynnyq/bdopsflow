@@ -72,26 +72,31 @@ func (s *WebhookService) Create(ctx context.Context, webhook *model.Webhook) (*m
 	return webhook, nil
 }
 
-func (s *WebhookService) Update(ctx context.Context, id int64, webhook *model.Webhook) error {
+func (s *WebhookService) Update(ctx context.Context, id int64, webhook *model.Webhook, domainID ...int64) error {
 	query := `
 		UPDATE bdopsflow_webhooks SET name = ?, url = ?, method = ?, headers = ?, secret = ?, domain_id = ?, is_enabled = ?, description = ?, updated_at = ?
 		WHERE id = ?
 	`
-	now := time.Now().Format(DateTimeFormat)
+	args := []interface{}{
+		webhook.Name,
+		webhook.URL,
+		webhook.Method,
+		webhook.Headers,
+		webhook.Secret,
+		webhook.DomainID,
+		webhook.IsEnabled,
+		webhook.Description,
+		time.Now().Format(DateTimeFormat),
+		id,
+	}
+	// 按当前领域隔离：只能更新当前领域的 Webhook
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query: query,
-		Arguments: []interface{}{
-			webhook.Name,
-			webhook.URL,
-			webhook.Method,
-			webhook.Headers,
-			webhook.Secret,
-			webhook.DomainID,
-			webhook.IsEnabled,
-			webhook.Description,
-			now,
-			id,
-		},
+		Query:     query,
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -110,7 +115,14 @@ func (s *WebhookService) Update(ctx context.Context, id int64, webhook *model.We
 	return nil
 }
 
-func (s *WebhookService) Delete(ctx context.Context, id int64) error {
+func (s *WebhookService) Delete(ctx context.Context, id int64, domainID ...int64) error {
+	// 按当前领域隔离：先校验领域，避免跨领域操作影响任务引用
+	if len(domainID) > 0 && domainID[0] > 0 {
+		if _, err := s.GetByID(ctx, id, domainID...); err != nil {
+			return err
+		}
+	}
+
 	clearQuery := `UPDATE bdopsflow_tasks SET webhook_id = NULL WHERE webhook_id = ?`
 	clearStmt := rqlite.ParameterizedStatement{
 		Query:     clearQuery,
@@ -127,9 +139,15 @@ func (s *WebhookService) Delete(ctx context.Context, id int64) error {
 	}
 
 	deleteQuery := `DELETE FROM bdopsflow_webhooks WHERE id = ?`
+	deleteArgs := []interface{}{id}
+	// 按当前领域隔离：只能删除当前领域的 Webhook
+	if len(domainID) > 0 && domainID[0] > 0 {
+		deleteQuery += " AND domain_id = ?"
+		deleteArgs = append(deleteArgs, domainID[0])
+	}
 	deleteStmt := rqlite.ParameterizedStatement{
 		Query:     deleteQuery,
-		Arguments: []interface{}{id},
+		Arguments: deleteArgs,
 	}
 	result, err = s.db.WriteOneParameterized(deleteStmt)
 	if err != nil {
@@ -208,11 +226,17 @@ func (s *WebhookService) List(ctx context.Context, domainID int64) ([]model.Webh
 	return webhooks, nil
 }
 
-func (s *WebhookService) GetByID(ctx context.Context, id int64) (*model.Webhook, error) {
+func (s *WebhookService) GetByID(ctx context.Context, id int64, domainID ...int64) (*model.Webhook, error) {
 	query := `SELECT id, name, url, method, headers, secret, domain_id, is_enabled, description, created_by, created_at, updated_at FROM bdopsflow_webhooks WHERE id = ?`
+	args := []interface{}{id}
+	// 按当前领域隔离：只能读取当前领域的 Webhook
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{id},
+		Arguments: args,
 	}
 
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -264,8 +288,8 @@ type WebhookTestResult struct {
 	Error          string `json:"error,omitempty"`
 }
 
-func (s *WebhookService) Test(ctx context.Context, id int64) (*WebhookTestResult, error) {
-	wh, err := s.GetByID(ctx, id)
+func (s *WebhookService) Test(ctx context.Context, id int64, domainID ...int64) (*WebhookTestResult, error) {
+	wh, err := s.GetByID(ctx, id, domainID...)
 	if err != nil {
 		return nil, err
 	}

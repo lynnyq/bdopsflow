@@ -33,6 +33,14 @@ func (s *RoleAdminService) ListRoles(ctx context.Context, domainID int64, isSyst
 	return s.permSvc.GetRolesByDomain(ctx, domainID)
 }
 
+// ListRolesForDomain 返回当前领域角色 + 全局系统角色，用于领域隔离下的角色管理。
+func (s *RoleAdminService) ListRolesForDomain(ctx context.Context, domainID int64) ([]*model.Role, error) {
+	if domainID <= 0 {
+		return s.permSvc.GetAllRoles(ctx)
+	}
+	return s.permSvc.GetRolesByDomainOrSystem(ctx, domainID)
+}
+
 func (s *RoleAdminService) GetRole(ctx context.Context, roleID int64) (*model.Role, error) {
 	return s.permSvc.GetRoleByID(ctx, roleID)
 }

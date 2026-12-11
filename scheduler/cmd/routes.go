@@ -61,13 +61,14 @@ func setupRoutes(router *gin.Engine, app *App) {
 
 	protected := router.Group("/api")
 	protected.Use(middleware.JWTAuthMiddlewareWithAPIToken(app.apiTokenService))
-	protected.Use(middleware.InjectUserRole(app.permissionService))
+	protected.Use(middleware.InjectUserRole(app.permissionService, app.permissionService))
 	protected.Use(middleware.AuditMiddleware(app.auditLogService))
 	{
 		protected.GET("/auth/current", authHandler.GetCurrentUser)
 		protected.PUT("/auth/profile", userAdminHandler.UpdateCurrentUser)
 		protected.POST("/auth/change-password", userAdminHandler.ChangePassword)
 		protected.POST("/auth/switch-domain", authHandler.SwitchDomain)
+		protected.POST("/auth/set-default-domain", authHandler.SetDefaultDomain)
 
 		apiTokenHandler := handler.NewAPITokenHandler(app.apiTokenService, app.auditLogService)
 		protected.POST("/auth/api-token", apiTokenHandler.Generate)
@@ -259,9 +260,9 @@ func setupRoutes(router *gin.Engine, app *App) {
 		}
 
 		// 接口测试模块路由
-		apiTestHandler := handler.NewApiTestHandler(app.apiTestSvc, app.httpExecutor, app.grpcExecutor, app.protoSvc, app.certSvc, app.permissionService)
-		protoFileHandler := handler.NewProtoFileHandler(app.protoSvc, app.grpcExecutor, app.certSvc, app.permissionService)
-		certHandler := handler.NewCertificateHandler(app.certSvc, app.permissionService)
+		apiTestHandler := handler.NewApiTestHandler(app.apiTestSvc, app.httpExecutor, app.grpcExecutor, app.protoSvc, app.certSvc)
+		protoFileHandler := handler.NewProtoFileHandler(app.protoSvc, app.grpcExecutor, app.certSvc)
+		certHandler := handler.NewCertificateHandler(app.certSvc)
 
 		interfaces := protected.Group("/interfaces")
 		{

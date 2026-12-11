@@ -16,14 +16,14 @@ import (
 //
 //	6=created_by 7=created_at 8=updated_at
 func protoFileRow(id int64, name, content, hash, parsed, deps string, createdBy int64) []interface{} {
-	return []interface{}{id, name, content, hash, parsed, deps, createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
+	return []interface{}{id, name, content, hash, parsed, deps, int64(1), createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
 }
 
 // protoFileRowWithName 构造一行带 created_by_name 的查询结果（10 列，ListByUser）
 // 列顺序与 ListByUser SQL 一致：0=id 1=name 2=content 3=file_hash 4=parsed_result
 // 5=dependencies 6=created_by 7=created_by_name 8=created_at 9=updated_at
 func protoFileRowWithName(id int64, name, content, hash, parsed, deps string, createdBy int64, createdByName string) []interface{} {
-	return []interface{}{id, name, content, hash, parsed, deps, createdBy, createdByName, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
+	return []interface{}{id, name, content, hash, parsed, deps, int64(1), createdBy, createdByName, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
 }
 
 // protoCountRow 构造一行 COUNT 查询结果（1 列）
@@ -319,7 +319,7 @@ func TestProtoService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewProtoService(db)
-		files, total, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		files, total, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
@@ -348,12 +348,12 @@ func TestProtoService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewProtoService(db)
-		_, _, err := svc.ListByUser(ctx, 100, false, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, false, 1, 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
 		if len(db.QueryStmts[0].Arguments) != 1 {
-			t.Errorf("期望 1 个参数（userID），实际=%d", len(db.QueryStmts[0].Arguments))
+			t.Errorf("期望 1 个参数（domainID），实际=%d", len(db.QueryStmts[0].Arguments))
 		}
 	})
 
@@ -365,19 +365,19 @@ func TestProtoService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewProtoService(db)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20, "keyword")
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20, "keyword")
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
-		if db.QueryStmts[0].Arguments[0] != "%keyword%" {
-			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[0])
+		if db.QueryStmts[0].Arguments[1] != "%keyword%" {
+			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[1])
 		}
 	})
 
 	t.Run("count查询失败返回错误", func(t *testing.T) {
 		db := &MockDB{QueryError: ErrMockDB}
 		svc := NewProtoService(db)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}
@@ -390,7 +390,7 @@ func TestProtoService_ListByUser(t *testing.T) {
 			},
 		}
 		svc := NewProtoService(db)
-		_, _, err := svc.ListByUser(ctx, 100, true, 1, 20)
+		_, _, err := svc.ListByUser(ctx, 100, true, 1, 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}

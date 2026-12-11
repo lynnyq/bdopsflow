@@ -561,10 +561,14 @@ const authStore = useAuthStore();  // 认证状态管理
 const route = useRoute();  // 当前路由对象
 
 /**
- * 生成本地存储键名，按用户 ID 隔离，防止多用户共用浏览器时数据串扰
- * @returns {string} localStorage 键名，格式为 bdopsflow_sql_tabs_{userId}
+ * 生成本地存储键名，按用户 ID + 当前领域隔离，防止多用户或多领域数据串扰
+ * @returns {string} localStorage 键名，格式为 bdopsflow_sql_tabs_{userId}_{domainId}
  */
-const getStorageKey = () => `bdopsflow_sql_tabs_${authStore.user?.id || 'anonymous'}`;
+const getStorageKey = () => {
+  const userId = authStore.user?.id || 'anonymous';
+  const domainId = authStore.currentDomainId || 'default';
+  return `bdopsflow_sql_tabs_${userId}_${domainId}`;
+};
 
 // ========== 标签页数据结构 ==========
 
@@ -829,11 +833,14 @@ const METADATA_CACHE_TTL = 30 * 60 * 1000;
 const METADATA_STORAGE_PREFIX = 'bdopsflow_meta_cache_';
 
 /**
- * 拼接 localStorage 元数据缓存键，添加统一前缀便于后续批量清理
+ * 拼接 localStorage 元数据缓存键，按当前领域隔离，添加统一前缀便于后续批量清理
  * @param {string} key - 原始缓存键（如 databases_1 / tables_1_dbName）
  * @returns {string} 带前缀的完整 localStorage 键名
  */
-const getStorageCacheKey = (key: string) => `${METADATA_STORAGE_PREFIX}${key}`;
+const getStorageCacheKey = (key: string) => {
+  const domainId = authStore.currentDomainId || 'default';
+  return `${METADATA_STORAGE_PREFIX}${domainId}_${key}`;
+};
 
 /**
  * 获取元数据缓存：先查内存缓存，未命中则查 localStorage，均未命中返回 null

@@ -245,7 +245,12 @@ type RoleInjector interface {
 	GetUserRoleCodes(ctx context.Context, userID int64) ([]string, error)
 }
 
-func InjectUserRole(roleSvc RoleInjector) gin.HandlerFunc {
+// DomainResolver 校验 JWT 中的当前领域是否仍然有效，无效时返回回退领域。
+type DomainResolver interface {
+	ResolveEffectiveDomain(ctx context.Context, userID, domainID int64) (int64, error)
+}
+
+func InjectUserRole(roleSvc RoleInjector, domainResolvers ...DomainResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, exists := c.Get("user_id")
 		if !exists {
@@ -285,6 +290,21 @@ func InjectUserRole(roleSvc RoleInjector) gin.HandlerFunc {
 		}
 
 		c.Set("role", role)
+
+		// 用户领域归属可能被管理员调整，旧 Token 中的 current_domain_id 需要校验；
+		// 失效时回退到有效领域，避免按已移除的领域读取数据造成跨领域泄漏。
+		if len(domainResolvers) > 0 && domainResolvers[0] != nil {
+			current, _ := c.Get("current_domain_id")
+			domainID, _ := current.(int64)
+			resolved, resolveErr := domainResolvers[0].ResolveEffectiveDomain(c.Request.Context(), uid, domainID)
+			if resolveErr != nil {
+				slog.Warn("failed to resolve current domain", "module", "middleware_auth", "user_id", uid, "domain_id", domainID, "error", resolveErr)
+			} else if resolved != domainID {
+				slog.Warn("current domain invalid, fallback applied", "module", "middleware_auth", "user_id", uid, "token_domain_id", domainID, "resolved_domain_id", resolved)
+				c.Set("current_domain_id", resolved)
+			}
+		}
+
 		slog.Debug("user role injected", "module", "middleware_auth", "user_id", uid, "role", role)
 		c.Next()
 	}

@@ -14,7 +14,7 @@ import (
 // apiTestRow 构造一行 api_test 查询结果（7 列）
 // 列顺序：0=id 1=name 2=type 3=config 4=created_by 5=created_at 6=updated_at
 func apiTestRow(id int64, name, tType, config string, createdBy int64) []interface{} {
-	return []interface{}{id, name, tType, config, createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
+	return []interface{}{id, name, tType, config, int64(1), createdBy, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"}
 }
 
 // apiTestCountRow 构造一行 COUNT 查询结果（1 列）
@@ -27,12 +27,12 @@ func apiTestCountRow(count int64) []interface{} {
 //
 //	6=body 7=error 8=assertions_result 9=executed_by 10=created_at
 func apiTestResultRow(id, testID int64, tType string, statusCode int, latencyMs int64, headers, body, errMsg, assertions string, executedBy int64) []interface{} {
-	return []interface{}{id, testID, tType, statusCode, latencyMs, headers, body, errMsg, assertions, executedBy, "2026-01-01T00:00:00Z"}
+	return []interface{}{id, testID, tType, statusCode, latencyMs, headers, body, errMsg, assertions, int64(1), executedBy, "2026-01-01T00:00:00Z"}
 }
 
 // apiTestResultRowWithNames 构造一行带 test_name/executed_by_name 的查询结果（13 列，ListResultsByUser）
 func apiTestResultRowWithNames(id, testID int64, tType string, statusCode int, latencyMs int64, headers, body, errMsg, assertions string, executedBy int64, testName, executedByName string) []interface{} {
-	return []interface{}{id, testID, tType, statusCode, latencyMs, headers, body, errMsg, assertions, executedBy, "2026-01-01T00:00:00Z", testName, executedByName}
+	return []interface{}{id, testID, tType, statusCode, latencyMs, headers, body, errMsg, assertions, int64(1), executedBy, "2026-01-01T00:00:00Z", testName, executedByName}
 }
 
 func TestNewApiTestService(t *testing.T) {
@@ -315,9 +315,9 @@ func TestApiTestService_ListByUser(t *testing.T) {
 		if len(tests) != 2 {
 			t.Errorf("期望 2 条记录，实际=%d", len(tests))
 		}
-		// 普通用户应该带 created_by 条件
-		if db.QueryStmts[0].Arguments[0] != int64(100) {
-			t.Errorf("期望第1个参数为 userID=100，实际=%v", db.QueryStmts[0].Arguments[0])
+		// 与任务管理一致：不再按 created_by 限制，无领域参数时无 WHERE 参数
+		if len(db.QueryStmts[0].Arguments) != 0 {
+			t.Errorf("期望无查询参数，实际=%v", db.QueryStmts[0].Arguments)
 		}
 	})
 
@@ -356,9 +356,12 @@ func TestApiTestService_ListByUser(t *testing.T) {
 		if len(tests) != 1 {
 			t.Errorf("期望 1 条记录，实际=%d", len(tests))
 		}
-		// 普通用户 created_by + type 两个参数
-		if len(db.QueryStmts[0].Arguments) != 2 {
-			t.Errorf("期望 2 个参数，实际=%d", len(db.QueryStmts[0].Arguments))
+		// 仅 type 一个过滤参数
+		if len(db.QueryStmts[0].Arguments) != 1 {
+			t.Errorf("期望 1 个参数，实际=%d", len(db.QueryStmts[0].Arguments))
+		}
+		if db.QueryStmts[0].Arguments[0] != "http" {
+			t.Errorf("期望 type=http，实际=%v", db.QueryStmts[0].Arguments[0])
 		}
 	})
 
@@ -621,7 +624,7 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		results, total, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20)
+		results, total, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
@@ -647,12 +650,12 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, false, "", 1, 20)
+		_, _, err := svc.ListResultsByUser(ctx, 100, false, 1, "", 1, 20)
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
 		if len(db.QueryStmts[0].Arguments) != 1 {
-			t.Errorf("期望 1 个参数（userID），实际=%d", len(db.QueryStmts[0].Arguments))
+			t.Errorf("期望 1 个参数（domainID），实际=%d", len(db.QueryStmts[0].Arguments))
 		}
 	})
 
@@ -664,13 +667,13 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20, "keyword")
+		_, _, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20, "keyword")
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
-		// 第一个参数应为 %keyword%
-		if db.QueryStmts[0].Arguments[0] != "%keyword%" {
-			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[0])
+		// 第二个参数应为 %keyword%（第一个为 domainID）
+		if db.QueryStmts[0].Arguments[1] != "%keyword%" {
+			t.Errorf("期望 %%keyword%%，实际=%v", db.QueryStmts[0].Arguments[1])
 		}
 	})
 
@@ -682,7 +685,7 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20, "", "success")
+		_, _, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20, "", "success")
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
@@ -699,7 +702,7 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20, "", "error")
+		_, _, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20, "", "error")
 		if err != nil {
 			t.Fatalf("期望无错误，实际: %v", err)
 		}
@@ -711,7 +714,7 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 	t.Run("count查询失败返回错误", func(t *testing.T) {
 		db := &MockDB{QueryError: ErrMockDB}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20)
+		_, _, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}
@@ -724,7 +727,7 @@ func TestApiTestService_ListResultsByUser(t *testing.T) {
 			},
 		}
 		svc := NewApiTestService(db)
-		_, _, err := svc.ListResultsByUser(ctx, 100, true, "", 1, 20)
+		_, _, err := svc.ListResultsByUser(ctx, 100, true, 1, "", 1, 20)
 		if !errors.Is(err, ErrMockDB) {
 			t.Fatalf("期望 ErrMockDB，实际: %v", err)
 		}

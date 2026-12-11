@@ -188,7 +188,7 @@
             <el-form ref="addFormRef" :model="addForm" :rules="addRules" label-position="top" class="dialog-form">
               <el-form-item label="授权方式" prop="target_type">
                 <el-radio-group v-model="addForm.target_type" @change="handleTargetTypeChange">
-                  <el-radio value="user">
+                  <el-radio value="user" :disabled="!canAssignUser">
                     <div class="radio-label">
                       <el-icon :size="14"><User /></el-icon>
                       <span>按用户</span>
@@ -420,6 +420,7 @@ import type { Role, User as AdminUser } from '@/api/admin'
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const canAssignUser = computed(() => authStore.hasPermission('user', 'read'))
 
 // ==== 基础响应式状态 ====
 
@@ -769,6 +770,7 @@ const loadRoles = async () => {
  * - 领域管理员：优先按数据源所属领域过滤；若未拿到则回退到 authStore.currentDomainId
  */
 const loadUsers = async () => {
+  if (!canAssignUser.value) return
   try {
     let domainId: number | undefined
     if (authStore.isSystemAdmin) {
@@ -796,7 +798,7 @@ const handleTargetTypeChange = () => {
 /** 点击「添加权限」按钮：重置表单并打开新增弹窗 */
 // ========== 权限 CRUD ==========
 const handleAddPermission = () => {
-  addForm.value = { target_type: 'user', user_id: null, role_id: null, permission_type: '' }
+  addForm.value = { target_type: canAssignUser.value ? 'user' : 'role', user_id: null, role_id: null, permission_type: '' }
   addDialogVisible.value = true
 }
 

@@ -22,8 +22,8 @@ func NewApiTestService(db database.DB) *ApiTestService {
 
 func (s *ApiTestService) Create(ctx context.Context, test *model.ApiTest) (*model.ApiTest, error) {
 	query := `
-		INSERT INTO bdopsflow_api_tests (name, type, config, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO bdopsflow_api_tests (name, type, config, domain_id, created_by, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 	`
 	now := time.Now().Format(DateTimeFormat)
 	stmt := rqlite.ParameterizedStatement{
@@ -32,6 +32,7 @@ func (s *ApiTestService) Create(ctx context.Context, test *model.ApiTest) (*mode
 			test.Name,
 			test.Type,
 			test.Config,
+			test.DomainID,
 			test.CreatedBy,
 			now,
 			now,
@@ -122,7 +123,7 @@ func (s *ApiTestService) Delete(ctx context.Context, id int64) error {
 
 func (s *ApiTestService) GetByID(ctx context.Context, id int64) (*model.ApiTest, error) {
 	qr, err := s.db.QueryOneParameterized(rqlite.ParameterizedStatement{
-		Query:     "SELECT id, name, type, config, created_by, created_at, updated_at FROM bdopsflow_api_tests WHERE id = ?",
+		Query:     "SELECT id, name, type, config, domain_id, created_by, created_at, updated_at FROM bdopsflow_api_tests WHERE id = ?",
 		Arguments: []interface{}{id},
 	})
 	if err != nil {
@@ -148,15 +149,16 @@ func (s *ApiTestService) GetByID(ctx context.Context, id int64) (*model.ApiTest,
 		Name:      rowString(row[1]),
 		Type:      rowString(row[2]),
 		Config:    rowString(row[3]),
-		CreatedBy: rowInt64(row[4]),
-		CreatedAt: parseDateTime(row[5]),
-		UpdatedAt: parseDateTime(row[6]),
+		DomainID:  rowInt64(row[4]),
+		CreatedBy: rowInt64(row[5]),
+		CreatedAt: parseDateTime(row[6]),
+		UpdatedAt: parseDateTime(row[7]),
 	}
 
 	return test, nil
 }
 
-func (s *ApiTestService) ListByUser(ctx context.Context, userID int64, isAdmin bool, testType string, page, pageSize int) ([]*model.ApiTest, int64, error) {
+func (s *ApiTestService) ListByUser(ctx context.Context, userID int64, isAdmin bool, testType string, page, pageSize int, domainID ...int64) ([]*model.ApiTest, int64, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -170,11 +172,15 @@ func (s *ApiTestService) ListByUser(ctx context.Context, userID int64, isAdmin b
 	var conditions []string
 	var args []interface{}
 
-	// 管理员可查看所有记录，普通用户只能查看自己创建的
-	if !isAdmin {
-		conditions = append(conditions, "created_by = ?")
-		args = append(args, userID)
+	// 按当前领域隔离：只查询当前领域的用例
+	if len(domainID) > 0 && domainID[0] > 0 {
+		conditions = append(conditions, "domain_id = ?")
+		args = append(args, domainID[0])
 	}
+
+	// 与任务管理一致：拥有当前领域 api_test 权限即可查看该领域全部用例
+	_ = isAdmin
+	_ = userID
 
 	if testType != "" {
 		conditions = append(conditions, "type = ?")
@@ -215,7 +221,7 @@ func (s *ApiTestService) ListByUser(ctx context.Context, userID int64, isAdmin b
 	// Data query
 	offset := (page - 1) * pageSize
 	dataQuery := fmt.Sprintf(
-		"SELECT id, name, type, config, created_by, created_at, updated_at FROM bdopsflow_api_tests %s ORDER BY created_at DESC LIMIT %d OFFSET %d",
+		"SELECT id, name, type, config, domain_id, created_by, created_at, updated_at FROM bdopsflow_api_tests %s ORDER BY created_at DESC LIMIT %d OFFSET %d",
 		whereClause, pageSize, offset,
 	)
 	dataStmt := rqlite.ParameterizedStatement{
@@ -246,9 +252,10 @@ func (s *ApiTestService) ListByUser(ctx context.Context, userID int64, isAdmin b
 			Name:      rowString(row[1]),
 			Type:      rowString(row[2]),
 			Config:    rowString(row[3]),
-			CreatedBy: rowInt64(row[4]),
-			CreatedAt: parseDateTime(row[5]),
-			UpdatedAt: parseDateTime(row[6]),
+			DomainID:  rowInt64(row[4]),
+			CreatedBy: rowInt64(row[5]),
+			CreatedAt: parseDateTime(row[6]),
+			UpdatedAt: parseDateTime(row[7]),
 		}
 		tests = append(tests, test)
 	}
@@ -264,8 +271,8 @@ func (s *ApiTestService) SaveResult(ctx context.Context, result *model.ApiTestRe
 	}
 
 	query := `
-		INSERT INTO bdopsflow_api_test_results (test_id, type, status_code, latency_ms, headers, body, error, assertions_result, executed_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO bdopsflow_api_test_results (test_id, type, status_code, latency_ms, headers, body, error, assertions_result, domain_id, executed_by, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	now := time.Now().Format(DateTimeFormat)
 	stmt := rqlite.ParameterizedStatement{
@@ -279,6 +286,7 @@ func (s *ApiTestService) SaveResult(ctx context.Context, result *model.ApiTestRe
 			result.Body,
 			result.Error,
 			result.AssertionsResult,
+			result.DomainID,
 			result.ExecutedBy,
 			now,
 		},
@@ -304,7 +312,7 @@ func (s *ApiTestService) SaveResult(ctx context.Context, result *model.ApiTestRe
 	return result, nil
 }
 
-func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pageSize int) ([]*model.ApiTestResult, int64, error) {
+func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pageSize int, domainID ...int64) ([]*model.ApiTestResult, int64, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -315,10 +323,16 @@ func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pag
 		pageSize = 100
 	}
 
-	// Count query
+	// Count query（按当前领域隔离）
+	countQuery := "SELECT COUNT(*) FROM bdopsflow_api_test_results WHERE test_id = ?"
+	countArgs := []interface{}{testID}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		countQuery += " AND domain_id = ?"
+		countArgs = append(countArgs, domainID[0])
+	}
 	countStmt := rqlite.ParameterizedStatement{
-		Query:     "SELECT COUNT(*) FROM bdopsflow_api_test_results WHERE test_id = ?",
-		Arguments: []interface{}{testID},
+		Query:     countQuery,
+		Arguments: countArgs,
 	}
 	countQR, err := s.db.QueryOneParameterized(countStmt)
 	if err != nil {
@@ -343,12 +357,20 @@ func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pag
 	// Data query
 	offset := (page - 1) * pageSize
 	dataQuery := fmt.Sprintf(
-		"SELECT id, test_id, COALESCE(NULLIF(type, ''), 'http') as type, status_code, latency_ms, headers, body, error, assertions_result, executed_by, created_at FROM bdopsflow_api_test_results WHERE test_id = ? ORDER BY created_at DESC LIMIT %d OFFSET %d",
+		"SELECT id, test_id, COALESCE(NULLIF(type, ''), 'http') as type, status_code, latency_ms, headers, body, error, assertions_result, domain_id, executed_by, created_at FROM bdopsflow_api_test_results WHERE test_id = ? ORDER BY created_at DESC LIMIT %d OFFSET %d",
 		pageSize, offset,
 	)
+	dataArgs := []interface{}{testID}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		dataQuery = fmt.Sprintf(
+			"SELECT id, test_id, COALESCE(NULLIF(type, ''), 'http') as type, status_code, latency_ms, headers, body, error, assertions_result, domain_id, executed_by, created_at FROM bdopsflow_api_test_results WHERE test_id = ? AND domain_id = ? ORDER BY created_at DESC LIMIT %d OFFSET %d",
+			pageSize, offset,
+		)
+		dataArgs = append(dataArgs, domainID[0])
+	}
 	dataStmt := rqlite.ParameterizedStatement{
 		Query:     dataQuery,
-		Arguments: []interface{}{testID},
+		Arguments: dataArgs,
 	}
 
 	qr, err := s.db.QueryOneParameterized(dataStmt)
@@ -379,8 +401,9 @@ func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pag
 			Body:             rowString(row[6]),
 			Error:            rowString(row[7]),
 			AssertionsResult: rowString(row[8]),
-			ExecutedBy:       rowInt64(row[9]),
-			CreatedAt:        parseDateTime(row[10]),
+			DomainID:         rowInt64(row[9]),
+			ExecutedBy:       rowInt64(row[10]),
+			CreatedAt:        parseDateTime(row[11]),
 		}
 		results = append(results, r)
 	}
@@ -392,7 +415,7 @@ func (s *ApiTestService) GetResults(ctx context.Context, testID int64, page, pag
 // System admin can see all results; other users can only see their own.
 // ListResultsByUser 查询用户的API测试执行历史
 // search 为可选参数，支持按测试名称模糊匹配；status 为可选参数，支持 "success"(无错误)/"error"(有错误)
-func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, isAdmin bool, resultType string, page, pageSize int, search ...string) ([]*model.ApiTestResult, int64, error) {
+func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, isAdmin bool, domainID int64, resultType string, page, pageSize int, search ...string) ([]*model.ApiTestResult, int64, error) {
 	if page <= 0 {
 		page = 1
 	}
@@ -407,11 +430,15 @@ func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, is
 	var conditions []string
 	var args []interface{}
 
-	// 管理员可查看所有记录，普通用户只能查看自己执行的
-	if !isAdmin {
-		conditions = append(conditions, "r.executed_by = ?")
-		args = append(args, userID)
+	// 按当前领域隔离：只查询当前领域的执行结果
+	if domainID > 0 {
+		conditions = append(conditions, "r.domain_id = ?")
+		args = append(args, domainID)
 	}
+
+	// 与任务管理一致：拥有当前领域 api_test 权限即可查看该领域全部执行历史
+	_ = isAdmin
+	_ = userID
 
 	if resultType != "" {
 		conditions = append(conditions, "r.type = ?")
@@ -466,7 +493,7 @@ func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, is
 	// Data query with LEFT JOIN to get test name, fallback type and executor name
 	offset := (page - 1) * pageSize
 	dataQuery := fmt.Sprintf(
-		"SELECT r.id, r.test_id, COALESCE(NULLIF(r.type, ''), t.type, '') as type, r.status_code, r.latency_ms, r.headers, r.body, r.error, r.assertions_result, r.executed_by, r.created_at, COALESCE(t.name, '') as test_name, COALESCE(u.real_name, '') as executed_by_name FROM bdopsflow_api_test_results r LEFT JOIN bdopsflow_api_tests t ON r.test_id = t.id LEFT JOIN bdopsflow_users u ON r.executed_by = u.id %s ORDER BY r.created_at DESC LIMIT %d OFFSET %d",
+		"SELECT r.id, r.test_id, COALESCE(NULLIF(r.type, ''), t.type, '') as type, r.status_code, r.latency_ms, r.headers, r.body, r.error, r.assertions_result, r.domain_id, r.executed_by, r.created_at, COALESCE(t.name, '') as test_name, COALESCE(u.real_name, '') as executed_by_name FROM bdopsflow_api_test_results r LEFT JOIN bdopsflow_api_tests t ON r.test_id = t.id LEFT JOIN bdopsflow_users u ON r.executed_by = u.id %s ORDER BY r.created_at DESC LIMIT %d OFFSET %d",
 		whereClause, pageSize, offset,
 	)
 	dataStmt := rqlite.ParameterizedStatement{
@@ -502,15 +529,16 @@ func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, is
 			Body:             rowString(row[6]),
 			Error:            rowString(row[7]),
 			AssertionsResult: rowString(row[8]),
-			ExecutedBy:       rowInt64(row[9]),
-			CreatedAt:        parseDateTime(row[10]),
+			DomainID:         rowInt64(row[9]),
+			ExecutedBy:       rowInt64(row[10]),
+			CreatedAt:        parseDateTime(row[11]),
 		}
-		// Attach test name (index 11) and executor name (index 12) if available
-		if len(row) > 11 {
-			r.TestName = rowString(row[11])
-		}
+		// Attach test name (index 12) and executor name (index 13) if available
 		if len(row) > 12 {
-			r.ExecutedByName = rowString(row[12])
+			r.TestName = rowString(row[12])
+		}
+		if len(row) > 13 {
+			r.ExecutedByName = rowString(row[13])
 		}
 		results = append(results, r)
 	}
@@ -518,10 +546,16 @@ func (s *ApiTestService) ListResultsByUser(ctx context.Context, userID int64, is
 	return results, total, nil
 }
 
-func (s *ApiTestService) DeleteResult(ctx context.Context, id int64) error {
+func (s *ApiTestService) DeleteResult(ctx context.Context, id int64, domainID ...int64) error {
+	query := "DELETE FROM bdopsflow_api_test_results WHERE id = ?"
+	args := []interface{}{id}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query:     "DELETE FROM bdopsflow_api_test_results WHERE id = ?",
-		Arguments: []interface{}{id},
+		Query:     query,
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -542,7 +576,7 @@ func (s *ApiTestService) DeleteResult(ctx context.Context, id int64) error {
 
 func (s *ApiTestService) GetResultByID(ctx context.Context, id int64) (*model.ApiTestResult, error) {
 	qr, err := s.db.QueryOneParameterized(rqlite.ParameterizedStatement{
-		Query:     "SELECT id, test_id, type, status_code, latency_ms, headers, body, error, assertions_result, executed_by, created_at FROM bdopsflow_api_test_results WHERE id = ?",
+		Query:     "SELECT id, test_id, type, status_code, latency_ms, headers, body, error, assertions_result, domain_id, executed_by, created_at FROM bdopsflow_api_test_results WHERE id = ?",
 		Arguments: []interface{}{id},
 	})
 	if err != nil {
@@ -573,8 +607,9 @@ func (s *ApiTestService) GetResultByID(ctx context.Context, id int64) (*model.Ap
 		Body:             rowString(row[6]),
 		Error:            rowString(row[7]),
 		AssertionsResult: rowString(row[8]),
-		ExecutedBy:       rowInt64(row[9]),
-		CreatedAt:        parseDateTime(row[10]),
+		DomainID:         rowInt64(row[9]),
+		ExecutedBy:       rowInt64(row[10]),
+		CreatedAt:        parseDateTime(row[11]),
 	}
 
 	return result, nil

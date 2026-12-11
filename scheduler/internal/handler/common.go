@@ -17,6 +17,15 @@ func extractUserID(c *gin.Context) int64 {
 	return 0
 }
 
+// currentDomainID 返回 JWT 中携带的当前领域 ID，未登录或缺失时返回 0。
+func currentDomainID(c *gin.Context) int64 {
+	domainID, _ := c.Get("current_domain_id")
+	if v, ok := domainID.(int64); ok {
+		return v
+	}
+	return 0
+}
+
 // checkOwnership verifies the current user owns the resource or is a system admin.
 // Returns true if ownership is valid. Sends Forbidden/Unauthorized and returns false otherwise.
 func checkOwnership(c *gin.Context, permSvc *service.PermissionService, createdBy int64) bool {

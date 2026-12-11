@@ -21,6 +21,25 @@ func NewExecutorHandler(svc *service.SchedulerService) *ExecutorHandler {
 	return &ExecutorHandler{svc: svc}
 }
 
+// ensureExecutorInDomain 校验执行器是否属于当前领域（全局执行器视为属于所有领域）。
+func (h *ExecutorHandler) ensureExecutorInDomain(c *gin.Context, name string) bool {
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		return true
+	}
+	ok, err := h.svc.IsExecutorInDomainByName(c.Request.Context(), name, domainID)
+	if err != nil {
+		slog.Error("ExecutorHandler: failed to check executor domain", "name", name, "error", err)
+		InternalServerError(c, "internal server error")
+		return false
+	}
+	if !ok {
+		NotFound(c, "executor not found")
+		return false
+	}
+	return true
+}
+
 func parseName(nameStr string) (string, error) {
 	if nameStr == "" {
 		return "", fmt.Errorf("name cannot be empty")
@@ -139,6 +158,9 @@ func (h *ExecutorHandler) Get(c *gin.Context) {
 		BadRequest(c, "invalid name")
 		return
 	}
+	if !h.ensureExecutorInDomain(c, nameStr) {
+		return
+	}
 
 	SuccessWithMessage(c, "ok", nil)
 }
@@ -149,6 +171,9 @@ func (h *ExecutorHandler) Delete(c *gin.Context) {
 	if err != nil {
 		slog.Warn("ExecutorHandler.Delete: invalid name", "name_str", nameStr, "error", err)
 		BadRequest(c, "invalid name")
+		return
+	}
+	if !h.ensureExecutorInDomain(c, name) {
 		return
 	}
 
@@ -177,6 +202,9 @@ func (h *ExecutorHandler) Online(c *gin.Context) {
 		BadRequest(c, "invalid name")
 		return
 	}
+	if !h.ensureExecutorInDomain(c, name) {
+		return
+	}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -201,6 +229,9 @@ func (h *ExecutorHandler) Offline(c *gin.Context) {
 	if err != nil {
 		slog.Warn("ExecutorHandler.Offline: invalid name", "name_str", nameStr, "error", err)
 		BadRequest(c, "invalid name")
+		return
+	}
+	if !h.ensureExecutorInDomain(c, name) {
 		return
 	}
 
@@ -237,6 +268,9 @@ func (h *ExecutorHandler) UpdateCapacity(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		slog.Warn("ExecutorHandler.UpdateCapacity: invalid request", "error", err)
 		BadRequest(c, "invalid request: capacity must be a positive integer")
+		return
+	}
+	if !h.ensureExecutorInDomain(c, name) {
 		return
 	}
 

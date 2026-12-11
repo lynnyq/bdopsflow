@@ -22,7 +22,7 @@ func NewNavigationLinkHandler(svc *service.NavigationLinkService) *NavigationLin
 
 // ListEnabled 列出启用的导航链接（Dashboard 首页用，所有登录用户可访问）
 func (h *NavigationLinkHandler) ListEnabled(c *gin.Context) {
-	items, err := h.svc.ListEnabled(c.Request.Context())
+	items, err := h.svc.ListEnabled(c.Request.Context(), currentDomainID(c))
 	if err != nil {
 		slog.Error("NavigationLinkHandler.ListEnabled: failed", "error", err)
 		FailFromError(c, err)
@@ -36,7 +36,7 @@ func (h *NavigationLinkHandler) ListEnabled(c *gin.Context) {
 
 // ListAll 列出全部导航链接（管理页用）
 func (h *NavigationLinkHandler) ListAll(c *gin.Context) {
-	items, err := h.svc.ListAll(c.Request.Context())
+	items, err := h.svc.ListAll(c.Request.Context(), currentDomainID(c))
 	if err != nil {
 		slog.Error("NavigationLinkHandler.ListAll: failed", "error", err)
 		FailFromError(c, err)
@@ -55,7 +55,7 @@ func (h *NavigationLinkHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	item, err := h.svc.GetByID(c.Request.Context(), id)
+	item, err := h.svc.GetByID(c.Request.Context(), id, currentDomainID(c))
 	if err != nil {
 		if errors.Is(err, service.ErrNavigationLinkNotFound) {
 			NotFound(c, "导航链接不存在")
@@ -109,6 +109,7 @@ func (h *NavigationLinkHandler) Create(c *gin.Context) {
 		HeightPx:    req.HeightPx,
 		SortOrder:   req.SortOrder,
 		Enabled:     enabled,
+		DomainID:    currentDomainID(c),
 	}
 
 	created, err := h.svc.Create(c.Request.Context(), d)
@@ -161,7 +162,7 @@ func (h *NavigationLinkHandler) Update(c *gin.Context) {
 		Enabled:     enabled,
 	}
 
-	if err := h.svc.Update(c.Request.Context(), id, d); err != nil {
+	if err := h.svc.Update(c.Request.Context(), id, d, currentDomainID(c)); err != nil {
 		if errors.Is(err, service.ErrNavigationLinkNotFound) {
 			NotFound(c, "导航链接不存在")
 			return
@@ -180,7 +181,7 @@ func (h *NavigationLinkHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
+	if err := h.svc.Delete(c.Request.Context(), id, currentDomainID(c)); err != nil {
 		if errors.Is(err, service.ErrNavigationLinkNotFound) {
 			NotFound(c, "导航链接不存在")
 			return
@@ -204,7 +205,7 @@ func (h *NavigationLinkHandler) Reorder(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Reorder(c.Request.Context(), req.Items); err != nil {
+	if err := h.svc.Reorder(c.Request.Context(), req.Items, currentDomainID(c)); err != nil {
 		slog.Error("NavigationLinkHandler.Reorder: failed", "error", err)
 		FailFromError(c, err)
 		return
@@ -219,7 +220,7 @@ func (h *NavigationLinkHandler) RefreshIcon(c *gin.Context) {
 		return
 	}
 
-	d, err := h.svc.RefreshIcon(c.Request.Context(), id)
+	d, err := h.svc.RefreshIcon(c.Request.Context(), id, currentDomainID(c))
 	if err != nil {
 		if errors.Is(err, service.ErrNavigationLinkNotFound) {
 			NotFound(c, "导航链接不存在")

@@ -1416,8 +1416,8 @@ func TestPermissionService_AssignPermissionsToRole(t *testing.T) {
 
 	t.Run("批量插入失败返回错误", func(t *testing.T) {
 		db := &MockDB{
-			WriteResult:      database.NewWriteResult(0, 1),
-			BatchWriteError:  ErrMockDB,
+			WriteResult:     database.NewWriteResult(0, 1),
+			BatchWriteError: ErrMockDB,
 		}
 		svc := NewPermissionService(db, nil)
 		err := svc.AssignPermissionsToRole(ctx, 1, []int64{1, 2})
@@ -1825,6 +1825,130 @@ func TestPermissionService_getParentRoleIDs(t *testing.T) {
 		parents := svc.getParentRoleIDs(ctx, 1)
 		if len(parents) != 0 {
 			t.Errorf("期望 0 个父角色，实际=%d", len(parents))
+		}
+	})
+}
+
+// TestResolveEffectiveDomain 覆盖旧 Token 领域失效后的校验与回退逻辑
+func TestResolveEffectiveDomain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("普通用户领域仍有效时保持原领域", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // IsSystemAdmin
+				database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // userHasDomain
+			},
+		}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 2, 3)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 3 {
+			t.Errorf("期望领域 3，实际=%d", domainID)
+		}
+	})
+
+	t.Run("普通用户领域已被移除时回退到默认领域", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // IsSystemAdmin
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // userHasDomain
+				database.NewQueryResultWithRows([][]interface{}{{int64(3)}}), // GetUserDefaultDomain
+			},
+		}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 2, 2)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 3 {
+			t.Errorf("期望回退到默认领域 3，实际=%d", domainID)
+		}
+	})
+
+	t.Run("普通用户无默认领域时返回0", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // IsSystemAdmin
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // userHasDomain
+				database.NewQueryResultWithRows(nil),                         // GetUserDefaultDomain is_default
+				database.NewQueryResultWithRows(nil),                         // GetUserDefaultDomain 兜底
+			},
+		}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 2, 2)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 0 {
+			t.Errorf("期望领域 0，实际=%d", domainID)
+		}
+	})
+
+	t.Run("系统管理员领域存在时保持原领域", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // IsSystemAdmin
+				database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // domainExists
+			},
+		}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 1, 4)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 4 {
+			t.Errorf("期望领域 4，实际=%d", domainID)
+		}
+	})
+
+	t.Run("系统管理员领域不存在时回退", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // IsSystemAdmin
+				database.NewQueryResultWithRows([][]interface{}{{int64(0)}}), // domainExists
+				database.NewQueryResultWithRows([][]interface{}{{int64(1)}}), // GetUserDefaultDomain
+			},
+		}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 1, 99)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 1 {
+			t.Errorf("期望回退到领域 1，实际=%d", domainID)
+		}
+	})
+
+	t.Run("用户ID无效时直接返回0", func(t *testing.T) {
+		db := &MockDB{}
+		svc := NewPermissionService(db, nil)
+
+		domainID, err := svc.ResolveEffectiveDomain(ctx, 0, 1)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if domainID != 0 {
+			t.Errorf("期望领域 0，实际=%d", domainID)
+		}
+		if len(db.QueryStmts) != 0 {
+			t.Errorf("期望不触发查询，实际 %d 次", len(db.QueryStmts))
+		}
+	})
+
+	t.Run("查询出错时返回错误", func(t *testing.T) {
+		db := &MockDB{QueryError: ErrMockDB}
+		svc := NewPermissionService(db, nil)
+
+		if _, err := svc.ResolveEffectiveDomain(ctx, 2, 3); !errors.Is(err, ErrMockDB) {
+			t.Errorf("期望 ErrMockDB，实际: %v", err)
 		}
 	})
 }

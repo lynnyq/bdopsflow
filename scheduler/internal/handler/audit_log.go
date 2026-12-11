@@ -36,6 +36,10 @@ func (h *AuditLogHandler) List(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	// 按当前领域隔离：始终使用 JWT 当前领域
+	if d := currentDomainID(c); d > 0 {
+		filter.DomainID = d
+	}
 
 	logs, total, err := h.service.List(c.Request.Context(), filter)
 	if err != nil {
@@ -66,7 +70,7 @@ func (h *AuditLogHandler) CleanExpired(c *gin.Context) {
 
 	slog.Debug("AuditLogHandler.CleanExpired: entering", "module", "handler_audit_log", "retention_days", req.RetentionDays)
 
-	deleted, err := h.service.CleanExpired(c.Request.Context(), req.RetentionDays)
+	deleted, err := h.service.CleanExpired(c.Request.Context(), req.RetentionDays, currentDomainID(c))
 	if err != nil {
 		slog.Error("AuditLogHandler.CleanExpired: failed to clean expired audit logs", "module", "handler_audit_log", "retention_days", req.RetentionDays, "error", err)
 		InternalServerError(c, "清理审计日志失败")
@@ -121,7 +125,7 @@ func (h *AuditLogHandler) UpdateRetentionDays(c *gin.Context) {
 func (h *AuditLogHandler) GetStats(c *gin.Context) {
 	slog.Debug("AuditLogHandler.GetStats: entering", "module", "handler_audit_log")
 
-	total, err := h.service.Count(c.Request.Context())
+	total, err := h.service.Count(c.Request.Context(), currentDomainID(c))
 	if err != nil {
 		slog.Error("AuditLogHandler.GetStats: failed to query audit log stats", "module", "handler_audit_log", "error", err)
 		InternalServerError(c, "查询审计日志统计失败")

@@ -62,10 +62,15 @@ func (s *GrafanaDashboardService) Create(ctx context.Context, d *model.GrafanaDa
 		return nil, err
 	}
 
+	// 未指定领域时默认归属领域 1
+	if d.DomainID <= 0 {
+		d.DomainID = 1
+	}
+
 	now := time.Now().Format(DateTimeFormat)
 	query := `
-		INSERT INTO bdopsflow_grafana_dashboards (name, description, embed_url, width, height_px, sort_order, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO bdopsflow_grafana_dashboards (name, description, embed_url, width, height_px, sort_order, enabled, domain_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	stmt := rqlite.ParameterizedStatement{
 		Query: query,
@@ -77,6 +82,7 @@ func (s *GrafanaDashboardService) Create(ctx context.Context, d *model.GrafanaDa
 			d.HeightPx,
 			d.SortOrder,
 			d.Enabled,
+			d.DomainID,
 			now,
 			now,
 		},
@@ -104,7 +110,7 @@ func (s *GrafanaDashboardService) Create(ctx context.Context, d *model.GrafanaDa
 }
 
 // Update 更新 Grafana 图表配置
-func (s *GrafanaDashboardService) Update(ctx context.Context, id int64, d *model.GrafanaDashboard) error {
+func (s *GrafanaDashboardService) Update(ctx context.Context, id int64, d *model.GrafanaDashboard, domainID ...int64) error {
 	if err := validate(d); err != nil {
 		return err
 	}
@@ -115,19 +121,25 @@ func (s *GrafanaDashboardService) Update(ctx context.Context, id int64, d *model
 		SET name = ?, description = ?, embed_url = ?, width = ?, height_px = ?, sort_order = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
 	`
+	args := []interface{}{
+		d.Name,
+		d.Description,
+		d.EmbedURL,
+		d.Width,
+		d.HeightPx,
+		d.SortOrder,
+		d.Enabled,
+		now,
+		id,
+	}
+	// 按当前领域隔离：只能更新当前领域的图表
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query: query,
-		Arguments: []interface{}{
-			d.Name,
-			d.Description,
-			d.EmbedURL,
-			d.Width,
-			d.HeightPx,
-			d.SortOrder,
-			d.Enabled,
-			now,
-			id,
-		},
+		Query:     query,
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -146,11 +158,17 @@ func (s *GrafanaDashboardService) Update(ctx context.Context, id int64, d *model
 }
 
 // Delete 删除 Grafana 图表配置
-func (s *GrafanaDashboardService) Delete(ctx context.Context, id int64) error {
+func (s *GrafanaDashboardService) Delete(ctx context.Context, id int64, domainID ...int64) error {
 	query := `DELETE FROM bdopsflow_grafana_dashboards WHERE id = ?`
+	args := []interface{}{id}
+	// 按当前领域隔离：只能删除当前领域的图表
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{id},
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -170,25 +188,32 @@ func (s *GrafanaDashboardService) Delete(ctx context.Context, id int64) error {
 }
 
 // ListEnabled 列出启用的图表（按 sort_order 升序），供 Dashboard 嵌入用
-func (s *GrafanaDashboardService) ListEnabled(ctx context.Context) ([]model.GrafanaDashboard, error) {
-	return s.list(ctx, true)
+func (s *GrafanaDashboardService) ListEnabled(ctx context.Context, domainID ...int64) ([]model.GrafanaDashboard, error) {
+	return s.list(ctx, true, domainID...)
 }
 
 // ListAll 列出全部图表（含禁用），管理页用
-func (s *GrafanaDashboardService) ListAll(ctx context.Context) ([]model.GrafanaDashboard, error) {
-	return s.list(ctx, false)
+func (s *GrafanaDashboardService) ListAll(ctx context.Context, domainID ...int64) ([]model.GrafanaDashboard, error) {
+	return s.list(ctx, false, domainID...)
 }
 
-func (s *GrafanaDashboardService) list(ctx context.Context, onlyEnabled bool) ([]model.GrafanaDashboard, error) {
-	var stmt rqlite.ParameterizedStatement
+func (s *GrafanaDashboardService) list(ctx context.Context, onlyEnabled bool, domainID ...int64) ([]model.GrafanaDashboard, error) {
+	where := ""
+	args := []interface{}{}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		where = " WHERE domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	if onlyEnabled {
-		stmt = rqlite.ParameterizedStatement{
-			Query: `SELECT id, name, description, embed_url, width, height_px, sort_order, enabled, created_at, updated_at FROM bdopsflow_grafana_dashboards WHERE enabled = 1 ORDER BY sort_order ASC, id ASC`,
+		if where == "" {
+			where = " WHERE enabled = 1"
+		} else {
+			where += " AND enabled = 1"
 		}
-	} else {
-		stmt = rqlite.ParameterizedStatement{
-			Query: `SELECT id, name, description, embed_url, width, height_px, sort_order, enabled, created_at, updated_at FROM bdopsflow_grafana_dashboards ORDER BY sort_order ASC, id ASC`,
-		}
+	}
+	stmt := rqlite.ParameterizedStatement{
+		Query:     `SELECT id, name, description, embed_url, width, height_px, sort_order, enabled, created_at, updated_at FROM bdopsflow_grafana_dashboards` + where + ` ORDER BY sort_order ASC, id ASC`,
+		Arguments: args,
 	}
 
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -228,11 +253,17 @@ func (s *GrafanaDashboardService) list(ctx context.Context, onlyEnabled bool) ([
 }
 
 // GetByID 获取单个 Grafana 图表配置
-func (s *GrafanaDashboardService) GetByID(ctx context.Context, id int64) (*model.GrafanaDashboard, error) {
+func (s *GrafanaDashboardService) GetByID(ctx context.Context, id int64, domainID ...int64) (*model.GrafanaDashboard, error) {
 	query := `SELECT id, name, description, embed_url, width, height_px, sort_order, enabled, created_at, updated_at FROM bdopsflow_grafana_dashboards WHERE id = ?`
+	args := []interface{}{id}
+	// 按当前领域隔离：只能读取当前领域的图表
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{id},
+		Arguments: args,
 	}
 
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -271,7 +302,7 @@ func (s *GrafanaDashboardService) GetByID(ctx context.Context, id int64) (*model
 }
 
 // Reorder 批量更新排序（rqlite 单次 Raft 提交，原子执行）
-func (s *GrafanaDashboardService) Reorder(ctx context.Context, items []model.GrafanaReorderItem) error {
+func (s *GrafanaDashboardService) Reorder(ctx context.Context, items []model.GrafanaReorderItem, domainID ...int64) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -284,9 +315,15 @@ func (s *GrafanaDashboardService) Reorder(ctx context.Context, items []model.Gra
 		if item.SortOrder < 0 {
 			return ErrGrafanaInvalidSortOrder
 		}
+		query := `UPDATE bdopsflow_grafana_dashboards SET sort_order = ?, updated_at = ? WHERE id = ?`
+		args := []interface{}{item.SortOrder, now, item.ID}
+		if len(domainID) > 0 && domainID[0] > 0 {
+			query += " AND domain_id = ?"
+			args = append(args, domainID[0])
+		}
 		stmts = append(stmts, rqlite.ParameterizedStatement{
-			Query:     `UPDATE bdopsflow_grafana_dashboards SET sort_order = ?, updated_at = ? WHERE id = ?`,
-			Arguments: []interface{}{item.SortOrder, now, item.ID},
+			Query:     query,
+			Arguments: args,
 		})
 	}
 

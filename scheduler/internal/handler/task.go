@@ -150,6 +150,11 @@ func (h *TaskHandler) Get(c *gin.Context) {
 		NotFound(c, "task not found")
 		return
 	}
+	// 按当前领域隔离：非当前领域的任务不可见
+	if d := currentDomainID(c); d > 0 && task.DomainID != d {
+		NotFound(c, "task not found")
+		return
+	}
 	Success(c, task)
 }
 
@@ -237,13 +242,15 @@ func (h *TaskHandler) Create(c *gin.Context) {
 		timeoutSeconds = 86400
 	}
 
-	domainID := req.DomainID
+	// 领域隔离：任务必须归属当前领域，禁止创建到其他领域
+	domainID := currentDomainID(c)
+	if domainID > 0 && req.DomainID > 0 && req.DomainID != domainID {
+		Forbidden(c, "cannot create task in another domain")
+		return
+	}
 	if domainID <= 0 {
-		if jwtDomainID, ok := c.Get("current_domain_id"); ok {
-			if v, typeOk := jwtDomainID.(int64); typeOk && v > 0 {
-				domainID = v
-			}
-		}
+		// 无领域上下文时（如内部调用）沿用请求中的领域，缺省为 1
+		domainID = req.DomainID
 	}
 	if domainID <= 0 {
 		domainID = 1
@@ -342,6 +349,11 @@ func (h *TaskHandler) Update(c *gin.Context) {
 	currentTask, err := h.svc.GetTaskByID(ctx, id)
 	if err != nil {
 		slog.Error("TaskHandler.Update: task not found", "id", id, "error", err)
+		NotFound(c, "task not found")
+		return
+	}
+	// 按当前领域隔离：不能跨领域修改任务
+	if d := currentDomainID(c); d > 0 && currentTask.DomainID != d {
 		NotFound(c, "task not found")
 		return
 	}
@@ -478,6 +490,11 @@ func (h *TaskHandler) Update(c *gin.Context) {
 		currentTask.IsEnabled = *req.IsEnabled
 	}
 
+	// 领域隔离：任务只能归属当前领域，禁止通过更新请求迁移到其他领域
+	if req.DomainID > 0 && req.DomainID != currentDomainID(c) {
+		Forbidden(c, "cannot move task to another domain")
+		return
+	}
 	if req.DomainID > 0 {
 		currentTask.DomainID = req.DomainID
 	}
@@ -541,6 +558,12 @@ func (h *TaskHandler) Delete(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	// 按当前领域隔离：不能跨领域删除任务
+	task, getErr := h.svc.GetTaskByID(ctx, id)
+	if d := currentDomainID(c); getErr != nil || (d > 0 && task.DomainID != d) {
+		NotFound(c, "task not found")
+		return
+	}
 	err = h.svc.DeleteTask(ctx, id)
 	if err != nil {
 		slog.Error("TaskHandler.Delete: failed to delete task", "id", id, "error", err)
@@ -587,12 +610,9 @@ func (h *TaskHandler) Trigger(c *gin.Context) {
 		return
 	}
 
-	userDomainID, _ := c.Get("current_domain_id")
-	userRole, _ := c.Get("role")
-	domainID, _ := userDomainID.(int64)
-	role, _ := userRole.(string)
-	isSystemAdmin := role == "system_admin" || role == "admin"
-	if !isSystemAdmin && task.DomainID != domainID {
+	domainID := currentDomainID(c)
+	// 按当前领域隔离：所有角色（含系统管理员）只能触发当前领域的任务
+	if task.DomainID != domainID {
 		slog.Warn("TaskHandler.Trigger: permission denied",
 			"task_id", id,
 			"task_domain_id", task.DomainID,
@@ -679,6 +699,12 @@ func (h *TaskHandler) Executions(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	// 按当前领域隔离：只能查看当前领域任务的执行记录
+	task, taskErr := h.svc.GetTaskByID(ctx, id)
+	if d := currentDomainID(c); taskErr != nil || (d > 0 && task.DomainID != d) {
+		NotFound(c, "task not found")
+		return
+	}
 	executions, err := h.svc.GetTaskExecutions(ctx, id)
 	if err != nil {
 		slog.Error("TaskHandler.Executions: failed to get executions", "task_id", id, "error", err)
@@ -699,6 +725,12 @@ func (h *TaskHandler) StreamLogs(c *gin.Context) {
 	if safeString(executionID) == "" {
 		slog.Warn("TaskHandler.StreamLogs: execution_id required")
 		BadRequest(c, "execution_id required")
+		return
+	}
+
+	// 按当前领域隔离：不能跨领域查看执行日志
+	if d := currentDomainID(c); d > 0 && !h.executionInDomain(c, executionID, d) {
+		NotFound(c, "execution not found")
 		return
 	}
 
@@ -876,6 +908,11 @@ func (h *TaskHandler) CancelExecution(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	// 按当前领域隔离：不能取消其他领域的执行
+	if d := currentDomainID(c); d > 0 && !h.executionInDomain(c, executionID, d) {
+		NotFound(c, "execution not found")
+		return
+	}
 	err := h.svc.CancelExecution(ctx, executionID, cancelledBy)
 	if err != nil {
 		slog.Error("TaskHandler.CancelExecution: failed to cancel execution", "execution_id", executionID, "error", err)
@@ -902,6 +939,11 @@ func (h *TaskHandler) ExecutionLogs(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	// 按当前领域隔离：不能跨领域查看执行日志
+	if d := currentDomainID(c); d > 0 && !h.executionInDomain(c, executionID, d) {
+		NotFound(c, "execution not found")
+		return
+	}
 	logs, err := h.svc.GetTaskLogs(ctx, executionID)
 	if err != nil {
 		slog.Error("TaskHandler.ExecutionLogs: failed to get logs", "execution_id", executionID, "error", err)
@@ -915,6 +957,20 @@ func (h *TaskHandler) ExecutionLogs(c *gin.Context) {
 	}
 
 	Success(c, response)
+}
+
+// executionInDomain 校验执行记录所属任务的领域是否与当前领域一致。
+func (h *TaskHandler) executionInDomain(c *gin.Context, executionID string, domainID int64) bool {
+	ctx := c.Request.Context()
+	exec, err := h.svc.GetExecutionByExecutionID(ctx, executionID)
+	if err != nil || exec == nil {
+		return false
+	}
+	task, err := h.svc.GetTaskByID(ctx, exec.TaskID)
+	if err != nil || task == nil {
+		return false
+	}
+	return task.DomainID == domainID
 }
 
 func escapeJSON(s string) string {

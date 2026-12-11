@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_domains (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     description TEXT,
+    color TEXT DEFAULT '#3b82f6',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -175,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_bdopsflow_task_logs_level ON bdopsflow_task_logs(
 CREATE TABLE IF NOT EXISTS bdopsflow_roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    code TEXT NOT NULL UNIQUE,
+    code TEXT NOT NULL,
     description TEXT,
     is_system BOOLEAN DEFAULT 0,
     parent_id INTEGER,
@@ -186,7 +187,10 @@ CREATE TABLE IF NOT EXISTS bdopsflow_roles (
     FOREIGN KEY (domain_id) REFERENCES bdopsflow_domains(id) ON DELETE SET NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_roles_code ON bdopsflow_roles(code);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_roles_domain_code
+    ON bdopsflow_roles(domain_id, code) WHERE domain_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_roles_system_code
+    ON bdopsflow_roles(code) WHERE domain_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_roles_domain_id ON bdopsflow_roles(domain_id);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_roles_is_system ON bdopsflow_roles(is_system);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_roles_parent_id ON bdopsflow_roles(parent_id);
@@ -625,6 +629,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_api_tests (
     name TEXT NOT NULL,
     type TEXT NOT NULL,
     config TEXT NOT NULL,
+    domain_id INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -633,6 +638,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_api_tests (
 
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_tests_type ON bdopsflow_api_tests(type);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_tests_created_by ON bdopsflow_api_tests(created_by);
+CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_tests_domain_id ON bdopsflow_api_tests(domain_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_api_tests_name_user ON bdopsflow_api_tests(name, created_by);
 
 -- 24. Proto文件表
@@ -643,6 +649,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_proto_files (
     file_hash TEXT NOT NULL,
     parsed_result TEXT,
     dependencies TEXT DEFAULT '[]',
+    domain_id INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -650,6 +657,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_proto_files (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_proto_files_created_by ON bdopsflow_proto_files(created_by);
+CREATE INDEX IF NOT EXISTS idx_bdopsflow_proto_files_domain_id ON bdopsflow_proto_files(domain_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_proto_files_name_user ON bdopsflow_proto_files(name, created_by);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_proto_files_file_hash ON bdopsflow_proto_files(file_hash);
 
@@ -660,6 +668,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_certificates (
     ca_cert TEXT,
     client_cert TEXT,
     client_key TEXT,
+    domain_id INTEGER NOT NULL DEFAULT 1,
     created_by INTEGER NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -667,6 +676,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_certificates (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_certificates_created_by ON bdopsflow_certificates(created_by);
+CREATE INDEX IF NOT EXISTS idx_bdopsflow_certificates_domain_id ON bdopsflow_certificates(domain_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bdopsflow_certificates_name_user ON bdopsflow_certificates(name, created_by);
 
 -- 26. 接口测试结果表
@@ -680,6 +690,7 @@ CREATE TABLE IF NOT EXISTS bdopsflow_api_test_results (
     body TEXT,
     error TEXT,
     assertions_result TEXT,
+    domain_id INTEGER NOT NULL DEFAULT 1,
     executed_by INTEGER,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (test_id) REFERENCES bdopsflow_api_tests(id) ON DELETE CASCADE,
@@ -690,6 +701,7 @@ CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_test_results_test_id ON bdopsflow_a
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_test_results_type ON bdopsflow_api_test_results(type);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_test_results_executed_by ON bdopsflow_api_test_results(executed_by);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_test_results_created_at ON bdopsflow_api_test_results(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bdopsflow_api_test_results_domain_id ON bdopsflow_api_test_results(domain_id);
 
 -- 27. Grafana 图表嵌入配置表
 CREATE TABLE IF NOT EXISTS bdopsflow_grafana_dashboards (
@@ -701,12 +713,15 @@ CREATE TABLE IF NOT EXISTS bdopsflow_grafana_dashboards (
     height_px   INTEGER NOT NULL DEFAULT 300,
     sort_order  INTEGER NOT NULL DEFAULT 0,
     enabled     INTEGER NOT NULL DEFAULT 1,
+    domain_id   INTEGER NOT NULL DEFAULT 1,
     created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_grafana_dashboards_enabled_sort
     ON bdopsflow_grafana_dashboards(enabled, sort_order);
+CREATE INDEX IF NOT EXISTS idx_grafana_dashboards_domain_sort
+    ON bdopsflow_grafana_dashboards(domain_id, enabled, sort_order);
 
 -- 导航快捷链接表（Dashboard 首页展示外部网站快捷入口）
 CREATE TABLE IF NOT EXISTS bdopsflow_navigation_links (
@@ -721,12 +736,15 @@ CREATE TABLE IF NOT EXISTS bdopsflow_navigation_links (
     icon_fetched_at TEXT,
     sort_order      INTEGER NOT NULL DEFAULT 0,
     enabled         INTEGER NOT NULL DEFAULT 1,
+    domain_id       INTEGER NOT NULL DEFAULT 1,
     created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_nav_links_enabled_sort
     ON bdopsflow_navigation_links(enabled, sort_order);
+CREATE INDEX IF NOT EXISTS idx_nav_links_domain_sort
+    ON bdopsflow_navigation_links(domain_id, enabled, sort_order);
 
 -- ============================================================================
 -- 第五部分：系统配置初始化

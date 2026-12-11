@@ -1174,7 +1174,7 @@ func TestTrigger_PermissionAllowed_SameDomain(t *testing.T) {
 	}
 }
 
-func TestTrigger_PermissionAllowed_SystemAdmin(t *testing.T) {
+func TestTrigger_CrossDomainDenied_SystemAdmin(t *testing.T) {
 	mock := &mockTaskService{
 		getTaskByIDFunc: func(ctx context.Context, id int64) (*model.Task, error) {
 			return &model.Task{ID: id, Name: "test", DomainID: 99}, nil
@@ -1196,12 +1196,12 @@ func TestTrigger_PermissionAllowed_SystemAdmin(t *testing.T) {
 
 	var resp Response
 	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp.Code != CodeSuccess {
-		t.Errorf("expected code %d for system_admin cross-domain access, got %d", CodeSuccess, resp.Code)
+	if resp.Code != CodeForbidden {
+		t.Errorf("expected code %d for system_admin cross-domain access, got %d", CodeForbidden, resp.Code)
 	}
 }
 
-func TestTrigger_PermissionAllowed_AdminRole(t *testing.T) {
+func TestTrigger_CrossDomainDenied_AdminRole(t *testing.T) {
 	mock := &mockTaskService{
 		getTaskByIDFunc: func(ctx context.Context, id int64) (*model.Task, error) {
 			return &model.Task{ID: id, Name: "test", DomainID: 99}, nil
@@ -1223,8 +1223,8 @@ func TestTrigger_PermissionAllowed_AdminRole(t *testing.T) {
 
 	var resp Response
 	json.Unmarshal(w.Body.Bytes(), &resp)
-	if resp.Code != CodeSuccess {
-		t.Errorf("expected code %d for admin cross-domain access, got %d", CodeSuccess, resp.Code)
+	if resp.Code != CodeForbidden {
+		t.Errorf("expected code %d for admin cross-domain access, got %d", CodeForbidden, resp.Code)
 	}
 }
 

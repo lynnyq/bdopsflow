@@ -1254,3 +1254,54 @@ func TestUserAdminService_EnrichUsersWithRolesAndDomains(t *testing.T) {
 		}
 	})
 }
+
+// TestUserAdminService_IsUserInDomain 测试用户是否归属指定领域
+func TestUserAdminService_IsUserInDomain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("属于领域", func(t *testing.T) {
+		db := &MockDB{QueryResult: database.NewQueryResultWithRows([][]interface{}{{int64(1)}})}
+		svc := NewUserAdminService(db, nil, nil)
+
+		inDomain, err := svc.IsUserInDomain(ctx, 1, 10)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if !inDomain {
+			t.Error("期望用户归属于领域")
+		}
+	})
+
+	t.Run("不属于领域", func(t *testing.T) {
+		db := &MockDB{QueryResult: database.NewQueryResultWithRows([][]interface{}{{int64(0)}})}
+		svc := NewUserAdminService(db, nil, nil)
+
+		inDomain, err := svc.IsUserInDomain(ctx, 1, 10)
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if inDomain {
+			t.Error("期望用户不归属于领域")
+		}
+	})
+
+	t.Run("查询错误", func(t *testing.T) {
+		db := &MockDB{QueryError: ErrMockDB}
+		svc := NewUserAdminService(db, nil, nil)
+
+		if _, err := svc.IsUserInDomain(ctx, 1, 10); err == nil {
+			t.Fatal("期望返回错误")
+		}
+	})
+
+	t.Run("参数无效", func(t *testing.T) {
+		svc := NewUserAdminService(&MockDB{}, nil, nil)
+
+		if inDomain, err := svc.IsUserInDomain(ctx, 0, 10); err != nil || inDomain {
+			t.Errorf("期望返回 false/nil，实际 inDomain=%v err=%v", inDomain, err)
+		}
+		if inDomain, err := svc.IsUserInDomain(ctx, 1, 0); err != nil || inDomain {
+			t.Errorf("期望返回 false/nil，实际 inDomain=%v err=%v", inDomain, err)
+		}
+	})
+}

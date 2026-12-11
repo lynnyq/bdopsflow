@@ -331,11 +331,11 @@ func TestExecutorHandler_Offline_EmptyName(t *testing.T) {
 // TestExecutorHandler_UpdateCapacity 测试 UpdateCapacity 参数校验
 func TestExecutorHandler_UpdateCapacity(t *testing.T) {
 	tests := []struct {
-		name       string
-		urlName    string
-		body       interface{}
-		rawBody    string
-		wantCode   int
+		name     string
+		urlName  string
+		body     interface{}
+		rawBody  string
+		wantCode int
 	}{
 		{
 			name:     "empty name",

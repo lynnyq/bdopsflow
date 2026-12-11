@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/lynnyq/bdopsflow/scheduler/internal/model"
@@ -479,6 +480,39 @@ func (s *UserAdminService) GetUsersByDomain(ctx context.Context, domainID int64)
 	return users, nil
 }
 
+// IsUserInDomain 判断用户是否归属于指定领域。
+// 用于限制领域管理员只能查看和管理当前领域的用户。
+func (s *UserAdminService) IsUserInDomain(ctx context.Context, userID, domainID int64) (bool, error) {
+	if userID <= 0 || domainID <= 0 {
+		return false, nil
+	}
+
+	query := `SELECT COUNT(*) FROM bdopsflow_user_domains WHERE user_id = ? AND domain_id = ?`
+	stmt := rqlite.ParameterizedStatement{
+		Query:     query,
+		Arguments: []interface{}{userID, domainID},
+	}
+	qr, err := s.db.QueryOneParameterized(stmt)
+	if err != nil {
+		return false, err
+	}
+	if qr.Err != nil {
+		return false, qr.Err
+	}
+	if !qr.Next() {
+		return false, nil
+	}
+
+	row, err := qr.Slice()
+	if err != nil {
+		return false, err
+	}
+	if len(row) == 0 {
+		return false, nil
+	}
+	return rowInt64(row[0]) > 0, nil
+}
+
 func (s *UserAdminService) GetUserRoles(ctx context.Context, userID int64) ([]*model.Role, error) {
 	query := `
 		SELECT r.id, r.name, r.code, r.description, r.is_system, r.parent_id, r.domain_id, r.created_at, r.updated_at
@@ -681,6 +715,52 @@ func (s *UserAdminService) GetUserDomainInfos(ctx context.Context, userID int64)
 
 func (s *UserAdminService) GetAllRoles(ctx context.Context) ([]*model.Role, error) {
 	return s.permSvc.GetAllRoles(ctx)
+}
+
+// AreRolesInDomain 校验角色是否都属于指定领域或为全局系统角色。
+func (s *UserAdminService) AreRolesInDomain(ctx context.Context, roleIDs []int64, domainID int64) (bool, error) {
+	if len(roleIDs) == 0 || domainID <= 0 {
+		return true, nil
+	}
+
+	uniqueIDs := make([]int64, 0, len(roleIDs))
+	seen := make(map[int64]struct{}, len(roleIDs))
+	for _, id := range roleIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	placeholders := make([]string, len(uniqueIDs))
+	args := make([]interface{}, 0, len(uniqueIDs)+1)
+	for i, id := range uniqueIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	args = append(args, domainID)
+
+	query := `SELECT COUNT(DISTINCT id) FROM bdopsflow_roles WHERE id IN (` + strings.Join(placeholders, ",") + `) AND (domain_id = ? OR domain_id IS NULL)`
+	stmt := rqlite.ParameterizedStatement{
+		Query:     query,
+		Arguments: args,
+	}
+	qr, err := s.db.QueryOneParameterized(stmt)
+	if err != nil {
+		return false, err
+	}
+	if qr.Err != nil {
+		return false, qr.Err
+	}
+	if !qr.Next() {
+		return false, nil
+	}
+	row, err := qr.Slice()
+	if err != nil {
+		return false, err
+	}
+	return rowInt64(row[0]) == int64(len(uniqueIDs)), nil
 }
 
 func (s *UserAdminService) AreRolesSystemOnly(ctx context.Context, roleIDs []int64) (bool, error) {

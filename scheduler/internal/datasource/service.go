@@ -837,10 +837,16 @@ func (s *DatasourceService) GetQueryHistory(ctx context.Context, domainID int64,
 }
 
 // DeleteQueryHistory deletes a single query history record
-func (s *DatasourceService) DeleteQueryHistory(ctx context.Context, id int64) error {
+func (s *DatasourceService) DeleteQueryHistory(ctx context.Context, id int64, domainID ...int64) error {
+	query := "DELETE FROM bdopsflow_query_history WHERE id = ?"
+	args := []interface{}{id}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query:     "DELETE FROM bdopsflow_query_history WHERE id = ?",
-		Arguments: []interface{}{id},
+		Query:     query,
+		Arguments: args,
 	}
 	_, err := s.db.WriteOneParameterized(stmt)
 	if err != nil {
@@ -850,7 +856,7 @@ func (s *DatasourceService) DeleteQueryHistory(ctx context.Context, id int64) er
 }
 
 // BatchDeleteQueryHistory batch deletes query history records
-func (s *DatasourceService) BatchDeleteQueryHistory(ctx context.Context, ids []int64) error {
+func (s *DatasourceService) BatchDeleteQueryHistory(ctx context.Context, ids []int64, domainID ...int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -863,6 +869,10 @@ func (s *DatasourceService) BatchDeleteQueryHistory(ctx context.Context, ids []i
 	}
 
 	query := fmt.Sprintf("DELETE FROM bdopsflow_query_history WHERE id IN (%s)", strings.Join(placeholders, ","))
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{Query: query, Arguments: args}
 	_, err := s.db.WriteOneParameterized(stmt)
 	if err != nil {
@@ -1020,7 +1030,7 @@ func (s *DatasourceService) GetSavedSQL(ctx context.Context, domainID int64, use
 	return savedList, total, nil
 }
 
-func (s *DatasourceService) UpdateSavedSQL(ctx context.Context, id int64, saved *model.SavedSQL) error {
+func (s *DatasourceService) UpdateSavedSQL(ctx context.Context, id int64, saved *model.SavedSQL, domainID ...int64) error {
 	var updatedBy interface{}
 	if saved.UpdatedBy != nil {
 		updatedBy = *saved.UpdatedBy
@@ -1032,12 +1042,18 @@ func (s *DatasourceService) UpdateSavedSQL(ctx context.Context, id int64, saved 
 	}
 
 	now := time.Now().Format(dsDateTimeFormat)
+	query := `UPDATE bdopsflow_saved_sql SET name = ?, datasource_id = ?, database = ?, sql_text = ?, description = ?, updated_by = ?, is_public = ?, updated_at = ? WHERE id = ?`
+	args := []interface{}{
+		saved.Name, saved.DatasourceID, saved.Database, saved.SQLText, saved.Description,
+		updatedBy, isPublic, now, id,
+	}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query: `UPDATE bdopsflow_saved_sql SET name = ?, datasource_id = ?, database = ?, sql_text = ?, description = ?, updated_by = ?, is_public = ?, updated_at = ? WHERE id = ?`,
-		Arguments: []interface{}{
-			saved.Name, saved.DatasourceID, saved.Database, saved.SQLText, saved.Description,
-			updatedBy, isPublic, now, id,
-		},
+		Query:     query,
+		Arguments: args,
 	}
 	result, err := s.db.WriteOneParameterized(stmt)
 	if err != nil {
@@ -1052,10 +1068,16 @@ func (s *DatasourceService) UpdateSavedSQL(ctx context.Context, id int64, saved 
 	return nil
 }
 
-func (s *DatasourceService) DeleteSavedSQL(ctx context.Context, id int64) error {
+func (s *DatasourceService) DeleteSavedSQL(ctx context.Context, id int64, domainID ...int64) error {
+	query := "DELETE FROM bdopsflow_saved_sql WHERE id = ?"
+	args := []interface{}{id}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query:     "DELETE FROM bdopsflow_saved_sql WHERE id = ?",
-		Arguments: []interface{}{id},
+		Query:     query,
+		Arguments: args,
 	}
 	result, err := s.db.WriteOneParameterized(stmt)
 	if err != nil {

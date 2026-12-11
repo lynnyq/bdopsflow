@@ -95,6 +95,43 @@ func NewUserAdminHandler(svc *service.UserAdminService) *UserAdminHandler {
 	return &UserAdminHandler{svc: svc}
 }
 
+// isGlobalAdmin 判断操作者是否为不受领域限制的管理员（系统管理员）。
+func isGlobalAdmin(c *gin.Context) bool {
+	role, _ := c.Get("role")
+	if v, ok := role.(string); ok {
+		return v == "system_admin" || v == "admin"
+	}
+	return false
+}
+
+// ensureUserManageable 校验操作者是否有权管理目标用户。
+// 系统管理员可管理全部用户；其他角色仅能管理归属于当前领域的用户。
+// 校验不通过时已写入响应，返回 false。
+func (h *UserAdminHandler) ensureUserManageable(c *gin.Context, targetUserID int64) bool {
+	if isGlobalAdmin(c) {
+		return true
+	}
+
+	domainID := currentDomainID(c)
+	if domainID <= 0 {
+		Forbidden(c, "无权管理该用户，请先选择领域")
+		return false
+	}
+
+	inDomain, err := h.svc.IsUserInDomain(c.Request.Context(), targetUserID, domainID)
+	if err != nil {
+		slog.Error("UserAdminHandler: failed to check user domain", "target_user_id", targetUserID, "domain_id", domainID, "error", err)
+		Fail(c, CodeInternalError, "检查用户领域失败，请稍后重试")
+		return false
+	}
+	if !inDomain {
+		slog.Warn("UserAdminHandler: cross-domain management denied", "operator_domain_id", domainID, "target_user_id", targetUserID)
+		Forbidden(c, "只能管理当前领域的用户")
+		return false
+	}
+	return true
+}
+
 func (h *UserAdminHandler) ListUsers(c *gin.Context) {
 	ctx := c.Request.Context()
 	slog.Debug("ListUsers: entry", "module", "handler_user_admin")
@@ -131,9 +168,11 @@ func (h *UserAdminHandler) ListUsers(c *gin.Context) {
 	if isAdmin {
 		users, err = h.svc.ListUsers(ctx)
 	} else if dID > 0 {
+		// 非系统管理员只能查看当前领域用户
 		users, err = h.svc.GetUsersByDomain(ctx, dID)
 	} else {
-		users, err = h.svc.ListUsers(ctx)
+		// 当前领域无效时不返回任何用户，避免跨领域数据泄漏
+		users = []*model.User{}
 	}
 
 	if err != nil {
@@ -163,6 +202,10 @@ func (h *UserAdminHandler) GetUser(c *gin.Context) {
 	}
 
 	slog.Debug("GetUser: entry", "module", "handler_user_admin", "user_id", id)
+
+	if !h.ensureUserManageable(c, id) {
+		return
+	}
 
 	user, err := h.svc.GetUserByID(ctx, id)
 	if err != nil {
@@ -249,6 +292,23 @@ func (h *UserAdminHandler) CreateUser(c *gin.Context) {
 			Forbidden(c, "只能分配自己所属的领域")
 			return
 		}
+
+		// 领域管理员只能把用户创建到当前领域，否则创建出的用户不在自己的管理范围内
+		currentDomain := currentDomainID(c)
+		if currentDomain <= 0 {
+			Forbidden(c, "当前领域无效，无法创建用户")
+			return
+		}
+		if len(req.DomainIDs) == 0 {
+			req.DomainIDs = []int64{currentDomain}
+		} else {
+			for _, dID := range req.DomainIDs {
+				if dID != currentDomain {
+					Forbidden(c, "只能将用户分配到当前领域")
+					return
+				}
+			}
+		}
 	}
 
 	user, err := h.svc.CreateUser(ctx, req.Username, req.RealName, req.Phone, req.Email, req.Password, req.RoleIDs, req.DomainIDs, createdBy)
@@ -319,6 +379,10 @@ func (h *UserAdminHandler) UpdateUser(c *gin.Context) {
 		return
 	}
 
+	if !h.ensureUserManageable(c, id) {
+		return
+	}
+
 	_, err = h.svc.UpdateUserWithDomainCheck(ctx, adminID, id, req.Username, req.RealName, req.Phone, req.Email, req.IsActive)
 	if err != nil {
 		if err == service.ErrPermissionDenied {
@@ -360,25 +424,9 @@ func (h *UserAdminHandler) UpdateUser(c *gin.Context) {
 		}
 	}
 
-	if len(req.DomainIDs) > 0 {
-		operatorRole, _ := c.Get("role")
-		var opRole string
-		if v, ok := operatorRole.(string); ok {
-			opRole = v
-		}
-		if opRole != "system_admin" && opRole != "admin" {
-			allowed, domainCheckErr := h.svc.AreDomainsAccessibleByUser(ctx, adminID, req.DomainIDs)
-			if domainCheckErr != nil {
-				slog.Error("UpdateUser: failed to check domain access", "error", domainCheckErr)
-				Fail(c, CodeInternalError, "检查领域权限失败")
-				return
-			}
-			if !allowed {
-				Forbidden(c, "只能分配自己所属的领域")
-				return
-			}
-		}
-
+	// 所属领域仅系统管理员可调整：领域管理员提交的领域列表可能缺少用户在其他领域的归属，
+	// 直接覆盖会导致跨领域数据丢失。
+	if len(req.DomainIDs) > 0 && isGlobalAdmin(c) {
 		if err := h.svc.AssignUserDomains(ctx, id, req.DomainIDs); err != nil {
 			slog.Error("UpdateUser: failed to assign domains", "error", err)
 			Fail(c, CodeInternalError, "更新用户领域失败")
@@ -417,6 +465,10 @@ func (h *UserAdminHandler) DeleteUser(c *gin.Context) {
 
 	slog.Debug("DeleteUser: entry", "module", "handler_user_admin", "user_id", id)
 
+	if !h.ensureUserManageable(c, id) {
+		return
+	}
+
 	// 先获取用户信息用于审计日志
 	user, _ := h.svc.GetUserByID(ctx, id)
 
@@ -447,6 +499,10 @@ func (h *UserAdminHandler) GetUserRoles(c *gin.Context) {
 
 	slog.Debug("GetUserRoles: entry", "module", "handler_user_admin", "user_id", id)
 
+	if !h.ensureUserManageable(c, id) {
+		return
+	}
+
 	roles, err := h.svc.GetUserRoles(ctx, id)
 	if err != nil {
 		slog.Error("UserAdminHandler.GetUserRoles: failed to get user roles", "user_id", id, "error", err)
@@ -475,6 +531,10 @@ func (h *UserAdminHandler) AssignUserRoles(c *gin.Context) {
 		return
 	}
 
+	if !h.ensureUserManageable(c, id) {
+		return
+	}
+
 	operatorRole, _ := c.Get("role")
 	var role string
 	if v, ok := operatorRole.(string); ok {
@@ -490,6 +550,17 @@ func (h *UserAdminHandler) AssignUserRoles(c *gin.Context) {
 		}
 		if isSystemRole {
 			Forbidden(c, "领域管理员不能分配系统管理员角色")
+			return
+		}
+		// 按当前领域隔离：领域管理员只能分配当前领域角色或全局系统角色
+		inDomain, domainErr := h.svc.AreRolesInDomain(ctx, req.RoleIDs, currentDomainID(c))
+		if domainErr != nil {
+			slog.Error("AssignUserRoles: failed to check role domains", "error", domainErr)
+			Fail(c, CodeInternalError, "检查角色失败")
+			return
+		}
+		if !inDomain {
+			Forbidden(c, "不能分配其他领域的角色")
 			return
 		}
 	}
@@ -529,28 +600,18 @@ func (h *UserAdminHandler) AssignUserDomains(c *gin.Context) {
 		return
 	}
 
-	operatorRole, _ := c.Get("role")
-	var role string
-	if v, ok := operatorRole.(string); ok {
-		role = v
+	if !h.ensureUserManageable(c, id) {
+		return
 	}
 
-	if role != "system_admin" && role != "admin" {
-		operatorID, _ := c.Get("user_id")
-		var opID int64
-		if v, ok := operatorID.(int64); ok {
-			opID = v
-		}
-
-		allowed, checkErr := h.svc.AreDomainsAccessibleByUser(ctx, opID, req.DomainIDs)
-		if checkErr != nil {
-			slog.Error("AssignUserDomains: failed to check domain access", "error", checkErr)
-			Fail(c, CodeInternalError, "检查领域权限失败")
-			return
-		}
-		if !allowed {
-			Forbidden(c, "只能分配自己所属的领域")
-			return
+	// 领域管理员只能把用户保留在当前领域，避免把用户移出管理范围
+	if !isGlobalAdmin(c) {
+		currentDomain := currentDomainID(c)
+		for _, dID := range req.DomainIDs {
+			if dID != currentDomain {
+				Forbidden(c, "只能分配到当前领域")
+				return
+			}
 		}
 	}
 
@@ -582,20 +643,19 @@ func (h *UserAdminHandler) ListUsersByDomain(c *gin.Context) {
 		}
 	}
 
-	currentDomainID, _ := c.Get("current_domain_id")
-	domainID := int64(0)
-	if v, ok := currentDomainID.(int64); ok {
-		domainID = v
-	}
-
+	// 非系统管理员只能查询当前领域用户，忽略请求中指定的其他领域
+	currentDomain := currentDomainID(c)
+	domainID := currentDomain
 	queryAll := false
-	if d := c.Query("domain_id"); d != "" {
-		did, parseErr := strconv.ParseInt(d, 10, 64)
-		if parseErr == nil {
-			if did == 0 && isAdmin {
-				queryAll = true
-			} else if did > 0 {
-				domainID = did
+	if isAdmin {
+		if d := c.Query("domain_id"); d != "" {
+			did, parseErr := strconv.ParseInt(d, 10, 64)
+			if parseErr == nil {
+				if did == 0 {
+					queryAll = true
+				} else if did > 0 {
+					domainID = did
+				}
 			}
 		}
 	}
@@ -610,7 +670,7 @@ func (h *UserAdminHandler) ListUsersByDomain(c *gin.Context) {
 	} else if domainID > 0 {
 		users, err = h.svc.GetUsersByDomain(ctx, domainID)
 	} else {
-		users, err = h.svc.ListUsers(ctx)
+		users = []*model.User{}
 	}
 
 	if err != nil {
@@ -789,6 +849,10 @@ func (h *UserAdminHandler) ResetUserPassword(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		slog.Warn("UserAdminHandler.ResetUserPassword: invalid request", "error", err)
 		BadRequest(c, formatValidationError(err))
+		return
+	}
+
+	if !h.ensureUserManageable(c, targetUserID) {
 		return
 	}
 

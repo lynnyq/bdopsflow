@@ -55,6 +55,13 @@ export interface AssignPermissionsRequest {
 export const switchDomain = (domainId: number) =>
   api.post<SwitchDomainResponse>('/auth/switch-domain', { domain_id: domainId })
 
+/**
+ * 设置当前用户的默认登录领域。
+ * 下次登录时后端会优先进入该领域。
+ */
+export const setDefaultDomain = (domainId: number) =>
+  api.post<{ domain_id: number; message: string }>('/auth/set-default-domain', { domain_id: domainId })
+
 /** 权限查询 API */
 export const permissionAPI = {
   /**

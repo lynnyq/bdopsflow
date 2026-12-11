@@ -88,12 +88,12 @@ func TestExtractUserID(t *testing.T) {
 // TestParseIDParam 测试 URL 路径参数 ID 解析
 func TestParseIDParam(t *testing.T) {
 	tests := []struct {
-		name        string
-		paramName   string
-		paramValue  string
-		wantID      int64
-		wantOK      bool
-		wantCode    int
+		name       string
+		paramName  string
+		paramValue string
+		wantID     int64
+		wantOK     bool
+		wantCode   int
 	}{
 		{
 			name:       "valid positive id",
@@ -414,7 +414,7 @@ func TestNewAuthHandler(t *testing.T) {
 
 // TestNewApiTestHandler 测试 ApiTestHandler 构造函数
 func TestNewApiTestHandler(t *testing.T) {
-	h := NewApiTestHandler(nil, nil, nil, nil, nil, nil)
+	h := NewApiTestHandler(nil, nil, nil, nil, nil)
 	if h == nil {
 		t.Fatal("expected non-nil handler")
 	}

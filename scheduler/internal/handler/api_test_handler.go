@@ -17,7 +17,6 @@ type ApiTestHandler struct {
 	grpcExec   *service.GRPCExecutor
 	protoSvc   *service.ProtoService
 	certSvc    *service.CertificateService
-	permSvc    *service.PermissionService
 }
 
 func NewApiTestHandler(
@@ -26,7 +25,6 @@ func NewApiTestHandler(
 	grpcExec *service.GRPCExecutor,
 	protoSvc *service.ProtoService,
 	certSvc *service.CertificateService,
-	permSvc *service.PermissionService,
 ) *ApiTestHandler {
 	return &ApiTestHandler{
 		apiTestSvc: apiTestSvc,
@@ -34,12 +32,11 @@ func NewApiTestHandler(
 		grpcExec:   grpcExec,
 		protoSvc:   protoSvc,
 		certSvc:    certSvc,
-		permSvc:    permSvc,
 	}
 }
 
-// List returns test cases for the current user with optional type filter and pagination.
-// System admin can see all test cases; other users can only see their own.
+// List returns test cases in the current domain with optional type filter and pagination.
+// 权限与任务管理一致：拥有当前领域 api_test:read 权限即可查看该领域全部用例。
 func (h *ApiTestHandler) List(c *gin.Context) {
 	userID := extractUserID(c)
 	if userID == 0 {
@@ -57,9 +54,7 @@ func (h *ApiTestHandler) List(c *gin.Context) {
 		pageSize = 20
 	}
 
-	isAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), userID)
-
-	tests, total, err := h.apiTestSvc.ListByUser(c.Request.Context(), userID, isAdmin, testType, page, pageSize)
+	tests, total, err := h.apiTestSvc.ListByUser(c.Request.Context(), userID, false, testType, page, pageSize, currentDomainID(c))
 	if err != nil {
 		slog.Error("failed to list api tests", "user_id", userID, "error", err)
 		Fail(c, CodeQueryError, "获取接口测试列表失败")
@@ -105,6 +100,7 @@ func (h *ApiTestHandler) Create(c *gin.Context) {
 		Name:      req.Name,
 		Type:      req.Type,
 		Config:    req.Config,
+		DomainID:  currentDomainID(c),
 		CreatedBy: userID,
 	}
 
@@ -135,7 +131,7 @@ func (h *ApiTestHandler) Get(c *gin.Context) {
 		return
 	}
 
-	if !checkOwnership(c, h.permSvc, test.CreatedBy) {
+	if !h.checkTestDomain(c, test) {
 		return
 	}
 
@@ -166,7 +162,7 @@ func (h *ApiTestHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if !checkOwnership(c, h.permSvc, test.CreatedBy) {
+	if !h.checkTestDomain(c, test) {
 		return
 	}
 
@@ -210,7 +206,7 @@ func (h *ApiTestHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if !checkOwnership(c, h.permSvc, test.CreatedBy) {
+	if !h.checkTestDomain(c, test) {
 		return
 	}
 
@@ -300,6 +296,10 @@ func (h *ApiTestHandler) Execute(c *gin.Context) {
 				Fail(c, CodeApiTestExecuteFailed, "加载证书失败")
 				return
 			}
+			if loadedCert.DomainID != currentDomainID(c) {
+				Fail(c, CodeApiTestExecuteFailed, "证书不存在")
+				return
+			}
 			cert = loadedCert
 		}
 
@@ -328,6 +328,10 @@ func (h *ApiTestHandler) Execute(c *gin.Context) {
 				Fail(c, CodeApiTestExecuteFailed, "加载证书失败")
 				return
 			}
+			if loadedCert.DomainID != currentDomainID(c) {
+				Fail(c, CodeApiTestExecuteFailed, "证书不存在")
+				return
+			}
 			cert = loadedCert
 		}
 
@@ -351,6 +355,7 @@ func (h *ApiTestHandler) Execute(c *gin.Context) {
 	}
 
 	result.ExecutedBy = userID
+	result.DomainID = currentDomainID(c)
 
 	// Set audit context for execute action
 	c.Set("audit_detail", fmt.Sprintf("类型: %s", req.Type))
@@ -397,7 +402,7 @@ func (h *ApiTestHandler) ExecuteSaved(c *gin.Context) {
 		return
 	}
 
-	if !checkOwnership(c, h.permSvc, test.CreatedBy) {
+	if !h.checkTestDomain(c, test) {
 		return
 	}
 
@@ -458,6 +463,10 @@ func (h *ApiTestHandler) ExecuteSaved(c *gin.Context) {
 				Fail(c, CodeApiTestExecuteFailed, "加载证书失败")
 				return
 			}
+			if loadedCert.DomainID != currentDomainID(c) {
+				Fail(c, CodeApiTestExecuteFailed, "证书不存在")
+				return
+			}
 			cert = loadedCert
 		}
 
@@ -482,6 +491,7 @@ func (h *ApiTestHandler) ExecuteSaved(c *gin.Context) {
 
 	result.TestID = id
 	result.ExecutedBy = userID
+	result.DomainID = test.DomainID
 
 	// Set audit context for execute saved action
 	c.Set("audit_resource_id", strconv.FormatInt(id, 10))
@@ -520,9 +530,7 @@ func (h *ApiTestHandler) ListResults(c *gin.Context) {
 		pageSize = 20
 	}
 
-	isAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), userID)
-
-	results, total, err := h.apiTestSvc.ListResultsByUser(c.Request.Context(), userID, isAdmin, resultType, page, pageSize, search, status)
+	results, total, err := h.apiTestSvc.ListResultsByUser(c.Request.Context(), userID, false, currentDomainID(c), resultType, page, pageSize, search, status)
 	if err != nil {
 		slog.Error("failed to list api test results", "user_id", userID, "error", err)
 		Fail(c, CodeQueryError, "获取执行历史失败")
@@ -549,14 +557,14 @@ func (h *ApiTestHandler) GetResults(c *gin.Context) {
 		return
 	}
 
-	// 校验测试用例所有权
+	// 校验测试用例所属领域
 	test, err := h.apiTestSvc.GetByID(c.Request.Context(), id)
 	if err != nil {
-		slog.Error("failed to get api test for ownership check", "test_id", id, "error", err)
+		slog.Error("failed to get api test for domain check", "test_id", id, "error", err)
 		NotFound(c, "测试用例不存在")
 		return
 	}
-	if !checkOwnership(c, h.permSvc, test.CreatedBy) {
+	if !h.checkTestDomain(c, test) {
 		return
 	}
 
@@ -569,7 +577,7 @@ func (h *ApiTestHandler) GetResults(c *gin.Context) {
 		pageSize = 20
 	}
 
-	results, total, err := h.apiTestSvc.GetResults(c.Request.Context(), id, page, pageSize)
+	results, total, err := h.apiTestSvc.GetResults(c.Request.Context(), id, page, pageSize, currentDomainID(c))
 	if err != nil {
 		slog.Error("failed to get api test results", "test_id", id, "error", err)
 		Fail(c, CodeQueryError, "获取执行历史失败")
@@ -596,37 +604,19 @@ func (h *ApiTestHandler) DeleteResult(c *gin.Context) {
 		return
 	}
 
-	// 校验执行结果所有权：查询结果获取 test_id，再校验测试用例所有权
 	result, err := h.apiTestSvc.GetResultByID(c.Request.Context(), resultID)
 	if err != nil {
-		slog.Error("failed to get api test result for ownership check", "result_id", resultID, "error", err)
+		slog.Error("failed to get api test result for domain check", "result_id", resultID, "error", err)
 		NotFound(c, "执行结果不存在")
 		return
 	}
-	if result.TestID > 0 {
-		test, testErr := h.apiTestSvc.GetByID(c.Request.Context(), result.TestID)
-		if testErr != nil {
-			slog.Warn("failed to get test for result ownership check", "test_id", result.TestID, "error", testErr)
-		} else if !checkOwnership(c, h.permSvc, test.CreatedBy) {
-			return
-		}
-	} else {
-		// 临时执行结果，校验执行者
-		userID := extractUserID(c)
-		isAdmin := false
-		if userID > 0 {
-			adminCheck, adminErr := h.permSvc.IsSystemAdmin(c.Request.Context(), userID)
-			if adminErr == nil {
-				isAdmin = adminCheck
-			}
-		}
-		if !isAdmin && result.ExecutedBy != userID {
-			Forbidden(c, "无权删除此执行结果")
-			return
-		}
+	// 按当前领域隔离：不能跨领域删除执行结果
+	if d := currentDomainID(c); d > 0 && result.DomainID != d {
+		NotFound(c, "执行结果不存在")
+		return
 	}
 
-	if err := h.apiTestSvc.DeleteResult(c.Request.Context(), resultID); err != nil {
+	if err := h.apiTestSvc.DeleteResult(c.Request.Context(), resultID, currentDomainID(c)); err != nil {
 		slog.Error("failed to delete api test result", "result_id", resultID, "error", err)
 		Fail(c, CodeApiTestNotFound, "删除执行结果失败")
 		return
@@ -673,6 +663,15 @@ func (h *ApiTestHandler) GenerateCurl(c *gin.Context) {
 
 // loadProtoContent loads proto file content and its dependencies by proto file ID.
 // Returns empty strings if the protoFileID is nil or loading fails.
+// checkTestDomain 校验接口用例是否属于当前领域，不属于则返回 404。
+func (h *ApiTestHandler) checkTestDomain(c *gin.Context, test *model.ApiTest) bool {
+	if d := currentDomainID(c); d > 0 && test.DomainID != d {
+		NotFound(c, "接口测试不存在")
+		return false
+	}
+	return true
+}
+
 func (h *ApiTestHandler) loadProtoContent(c *gin.Context, protoFileID *int64) (string, map[string]string) {
 	if protoFileID == nil || *protoFileID == 0 {
 		return "", nil
@@ -681,6 +680,11 @@ func (h *ApiTestHandler) loadProtoContent(c *gin.Context, protoFileID *int64) (s
 	pf, err := h.protoSvc.GetByID(c.Request.Context(), *protoFileID)
 	if err != nil {
 		slog.Warn("failed to load proto file for gRPC test", "proto_file_id", *protoFileID, "error", err)
+		return "", nil
+	}
+	// 按当前领域隔离：不能引用其他领域的 Proto 文件
+	if pf.DomainID != currentDomainID(c) {
+		slog.Warn("proto file not in current domain", "proto_file_id", *protoFileID)
 		return "", nil
 	}
 
@@ -693,6 +697,9 @@ func (h *ApiTestHandler) loadProtoContent(c *gin.Context, protoFileID *int64) (s
 				dep, depErr := h.protoSvc.GetByID(c.Request.Context(), depID)
 				if depErr != nil {
 					slog.Warn("failed to load dependency proto file", "dep_id", depID, "error", depErr)
+					continue
+				}
+				if dep.DomainID != currentDomainID(c) {
 					continue
 				}
 				depContents[dep.Name] = dep.Content

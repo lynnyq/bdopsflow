@@ -217,10 +217,11 @@ func (h *ExecutorDomainHandler) GetExecutorsWithDomains(c *gin.Context) {
 		return
 	}
 
-	isAdmin, _ := h.permissionSvc.IsSystemAdmin(ctx, uid)
-	defaultDomainID, _ := h.permissionSvc.GetUserDefaultDomain(ctx, uid)
+	// 按当前领域隔离：所有角色（含系统管理员）只展示当前领域分配的执行器
+	_ = uid
+	domainID := currentDomainID(c)
 
-	executors, err := h.svc.GetExecutorsByUserRole(ctx, isAdmin, defaultDomainID)
+	executors, err := h.svc.GetExecutorsByUserRole(ctx, false, domainID)
 	if err != nil {
 		slog.Error("ExecutorDomainHandler.GetExecutorsWithDomains: failed to get executors", "error", err)
 		InternalServerError(c, err.Error())
@@ -254,14 +255,29 @@ func (h *ExecutorDomainHandler) GetAssignedTasks(c *gin.Context) {
 		return
 	}
 
-	taskCount, err := h.svc.GetAssignedTasksForExecutor(ctx, executor.ID)
+	// 按当前领域隔离：执行器必须属于当前领域（全局执行器除外）
+	domainID := currentDomainID(c)
+	if domainID > 0 {
+		accessible, accessErr := h.svc.IsExecutorAccessibleInDomain(ctx, executor.ID, domainID)
+		if accessErr != nil {
+			slog.Error("ExecutorDomainHandler.GetAssignedTasks: failed to check domain", "executor_name", name, "error", accessErr)
+			InternalServerError(c, accessErr.Error())
+			return
+		}
+		if !accessible {
+			NotFound(c, "executor not found")
+			return
+		}
+	}
+
+	taskCount, err := h.svc.GetAssignedTasksForExecutor(ctx, executor.ID, domainID)
 	if err != nil {
 		slog.Error("ExecutorDomainHandler.GetAssignedTasks: failed to get tasks", "executor_name", name, "error", err)
 		InternalServerError(c, err.Error())
 		return
 	}
 
-	taskNames, err := h.svc.GetAssignedTaskNamesForExecutor(ctx, executor.ID)
+	taskNames, err := h.svc.GetAssignedTaskNamesForExecutor(ctx, executor.ID, domainID)
 	if err != nil {
 		slog.Error("ExecutorDomainHandler.GetAssignedTasks: failed to get task names", "executor_name", name, "error", err)
 		InternalServerError(c, err.Error())
@@ -294,7 +310,7 @@ func (h *ExecutorDomainHandler) CanDeleteExecutor(c *gin.Context) {
 	}
 
 	isAdmin, _ := h.permissionSvc.IsSystemAdmin(ctx, uid)
-	defaultDomainID, _ := h.permissionSvc.GetUserDefaultDomain(ctx, uid)
+	domainID := currentDomainID(c)
 
 	executor, err := h.svc.GetExecutorByName(ctx, name)
 	if err != nil {
@@ -315,7 +331,7 @@ func (h *ExecutorDomainHandler) CanDeleteExecutor(c *gin.Context) {
 	if isAdmin {
 		canDelete = true
 	} else {
-		canDelete, err = h.svc.CanDomainAdminDeleteExecutor(ctx, executor.ID, defaultDomainID)
+		canDelete, err = h.svc.CanDomainAdminDeleteExecutor(ctx, executor.ID, domainID)
 		if err != nil {
 			InternalServerError(c, err.Error())
 			return

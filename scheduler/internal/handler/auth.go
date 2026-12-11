@@ -121,6 +121,17 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		currentDomainID = defaultDomainID
 	} else if len(domains) > 0 {
 		currentDomainID = domains[0].DomainID
+	} else {
+		// system_admin 兜底：如果 user_domains 里一条都没有，取第一个 domain 作为登录默认
+		// （system_admin 权限绕过会让他们在任意领域都能登录成功，再用 switch-domain 切）
+		if isSystemAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), userID); isSystemAdmin {
+			firstDomainID, _ := h.permSvc.GetFirstAvailableDomainID(c.Request.Context())
+			if firstDomainID > 0 {
+				currentDomainID = firstDomainID
+				// 顺手补一条 user_domains 关联，避免下次再走兜底
+				_ = h.permSvc.EnsureUserDomainLink(c.Request.Context(), userID, firstDomainID)
+			}
+		}
 	}
 
 	tokenString, err := middleware.GenerateToken(userID, username, realName, currentDomainID)
@@ -145,26 +156,31 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		}
 	}()
 
-	permissions, permErr := h.permSvc.GetUserPermissions(c.Request.Context(), userID)
+	permissions, permErr := h.permSvc.GetUserPermissionsForDomain(c.Request.Context(), userID, currentDomainID)
 	if permErr != nil {
-		slog.Error("Login: get user permissions failed", "error", permErr, "user_id", userID)
+		slog.Error("Login: get user permissions for domain failed", "error", permErr, "user_id", userID, "domain_id", currentDomainID)
 	}
 	if permissions == nil {
 		permissions = []*model.Permission{}
 	}
-	if domains == nil {
-		domains = []*model.UserDomainInfo{}
+
+	domainsWithRole, domainErr := h.permSvc.GetUserDomainsWithRoleInfo(c.Request.Context(), userID, currentDomainID)
+	if domainErr != nil {
+		slog.Error("Login: get user domain infos failed", "error", domainErr, "user_id", userID)
+	}
+	if domainsWithRole == nil {
+		domainsWithRole = []*service.DomainWithRoleInfo{}
 	}
 
-	roleCodes, roleErr := h.permSvc.GetUserRoleCodes(c.Request.Context(), userID)
+	roleCodes, roleErr := h.permSvc.GetUserRoleCodesForDomain(c.Request.Context(), userID, currentDomainID)
 	if roleErr != nil {
-		slog.Error("Login: get user role codes failed", "error", roleErr, "user_id", userID)
+		slog.Error("Login: get user role codes for domain failed", "error", roleErr, "user_id", userID, "domain_id", currentDomainID)
 	}
 	if roleCodes == nil {
 		roleCodes = []string{}
 	}
 
-	slog.Info("Login: success", "user_id", userID, "username", username, "domain_id", currentDomainID, "permissions_count", len(permissions), "domains_count", len(domains))
+	slog.Info("Login: success", "user_id", userID, "username", username, "domain_id", currentDomainID, "permissions_count", len(permissions), "domains_count", len(domainsWithRole))
 	metrics.AuthAttempts.WithLabelValues("local", "success").Inc()
 
 	Success(c, gin.H{
@@ -179,7 +195,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			"is_active": isActive,
 		},
 		"permissions":       permissions,
-		"domains":           domains,
+		"domains":           domainsWithRole,
 		"current_domain_id": currentDomainID,
 		"role_codes":        roleCodes,
 	})
@@ -360,25 +376,26 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 		return
 	}
 
-	permissions, permErr := h.permSvc.GetUserPermissions(c.Request.Context(), uid)
+	var currentDomainID int64
+	domainIDVal, _ := c.Get("current_domain_id")
+	if v, ok := domainIDVal.(int64); ok {
+		currentDomainID = v
+	}
+
+	permissions, permErr := h.permSvc.GetUserPermissionsForDomain(c.Request.Context(), uid, currentDomainID)
 	if permErr != nil {
-		slog.Error("GetCurrentUser: get permissions failed", "error", permErr, "user_id", uid)
+		slog.Error("GetCurrentUser: get permissions for domain failed", "error", permErr, "user_id", uid, "domain_id", currentDomainID)
 	}
 	if permissions == nil {
 		permissions = []*model.Permission{}
 	}
 
-	domains, domainErr := h.permSvc.GetUserDomainInfos(c.Request.Context(), uid)
+	domainsWithRole, domainErr := h.permSvc.GetUserDomainsWithRoleInfo(c.Request.Context(), uid, currentDomainID)
 	if domainErr != nil {
-		slog.Error("GetCurrentUser: get domains failed", "error", domainErr, "user_id", uid)
+		slog.Error("GetCurrentUser: get domains with role failed", "error", domainErr, "user_id", uid)
 	}
-	if domains == nil {
-		domains = []*model.UserDomainInfo{}
-	}
-	var currentDomainID int64
-	domainIDVal, _ := c.Get("current_domain_id")
-	if v, ok := domainIDVal.(int64); ok {
-		currentDomainID = v
+	if domainsWithRole == nil {
+		domainsWithRole = []*service.DomainWithRoleInfo{}
 	}
 
 	var lastLoginAtStr *string
@@ -387,9 +404,9 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 		lastLoginAtStr = &s
 	}
 
-	roleCodes, roleErr := h.permSvc.GetUserRoleCodes(c.Request.Context(), uid)
+	roleCodes, roleErr := h.permSvc.GetUserRoleCodesForDomain(c.Request.Context(), uid, currentDomainID)
 	if roleErr != nil {
-		slog.Error("GetCurrentUser: get role codes failed", "error", roleErr, "user_id", uid)
+		slog.Error("GetCurrentUser: get role codes for domain failed", "error", roleErr, "user_id", uid, "domain_id", currentDomainID)
 	}
 	if roleCodes == nil {
 		roleCodes = []string{}
@@ -406,7 +423,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"last_login_at": lastLoginAtStr,
 		},
 		"permissions":       permissions,
-		"domains":           domains,
+		"domains":           domainsWithRole,
 		"current_domain_id": currentDomainID,
 		"role_codes":        roleCodes,
 	})
@@ -463,12 +480,20 @@ func (h *AuthHandler) SwitchDomain(c *gin.Context) {
 		return
 	}
 
-	roleCodes, roleErr := h.permSvc.GetUserRoleCodes(c.Request.Context(), uid)
+	roleCodes, roleErr := h.permSvc.GetUserRoleCodesForDomain(c.Request.Context(), uid, req.DomainID)
 	if roleErr != nil {
-		slog.Error("SwitchDomain: get role codes failed", "error", roleErr, "user_id", uid)
+		slog.Error("SwitchDomain: get role codes for domain failed", "error", roleErr, "user_id", uid, "domain_id", req.DomainID)
 	}
 	if roleCodes == nil {
 		roleCodes = []string{}
+	}
+
+	domainsWithRole, domainErr := h.permSvc.GetUserDomainsWithRoleInfo(c.Request.Context(), uid, req.DomainID)
+	if domainErr != nil {
+		slog.Error("SwitchDomain: get domains with role failed", "error", domainErr, "user_id", uid)
+	}
+	if domainsWithRole == nil {
+		domainsWithRole = []*service.DomainWithRoleInfo{}
 	}
 
 	Success(c, gin.H{
@@ -477,6 +502,40 @@ func (h *AuthHandler) SwitchDomain(c *gin.Context) {
 		"permissions":       permissions,
 		"current_domain_id": req.DomainID,
 		"role_codes":        roleCodes,
+		"domains":           domainsWithRole,
+	})
+}
+
+// SetDefaultDomain — 用户设置自己的默认登录领域
+// 将指定 (user_id, domain_id) 的 user_domains 记录 is_default=1，其余置 0
+func (h *AuthHandler) SetDefaultDomain(c *gin.Context) {
+	var req struct {
+		DomainID int64 `json:"domain_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		BadRequest(c, "领域ID不能为空")
+		return
+	}
+
+	userID, _ := c.Get("user_id")
+	var uid int64
+	if v, ok := userID.(int64); ok {
+		uid = v
+	} else {
+		Unauthorized(c, "未授权")
+		return
+	}
+
+	if err := h.permSvc.SetUserDefaultDomain(c.Request.Context(), uid, req.DomainID); err != nil {
+		slog.Error("SetDefaultDomain: failed", "module", "handler_auth",
+			"user_id", uid, "domain_id", req.DomainID, "error", err)
+		BadRequest(c, "设置失败："+err.Error())
+		return
+	}
+
+	Success(c, gin.H{
+		"domain_id": req.DomainID,
+		"message":   "默认领域设置成功",
 	})
 }
 
@@ -665,6 +724,14 @@ func (h *AuthHandler) SSOLogin(c *gin.Context) {
 		currentDomainID = defaultDomainID
 	} else if len(domains) > 0 {
 		currentDomainID = domains[0].DomainID
+	} else {
+		if isSystemAdmin, _ := h.permSvc.IsSystemAdmin(c.Request.Context(), userID); isSystemAdmin {
+			firstDomainID, _ := h.permSvc.GetFirstAvailableDomainID(c.Request.Context())
+			if firstDomainID > 0 {
+				currentDomainID = firstDomainID
+				_ = h.permSvc.EnsureUserDomainLink(c.Request.Context(), userID, firstDomainID)
+			}
+		}
 	}
 
 	tokenString, err := middleware.GenerateToken(userID, username, realName, currentDomainID)
@@ -681,17 +748,25 @@ func (h *AuthHandler) SSOLogin(c *gin.Context) {
 		return
 	}
 
-	permissions, permErr := h.permSvc.GetUserPermissions(c.Request.Context(), userID)
+	permissions, permErr := h.permSvc.GetUserPermissionsForDomain(c.Request.Context(), userID, currentDomainID)
 	if permErr != nil {
-		slog.Error("SSOLogin: get user permissions failed", "error", permErr, "user_id", userID)
+		slog.Error("SSOLogin: get user permissions for domain failed", "error", permErr, "user_id", userID, "domain_id", currentDomainID)
 	}
 	if permissions == nil {
 		permissions = []*model.Permission{}
 	}
 
-	roleCodes, roleErr := h.permSvc.GetUserRoleCodes(c.Request.Context(), userID)
+	domainsWithRole, domainErr := h.permSvc.GetUserDomainsWithRoleInfo(c.Request.Context(), userID, currentDomainID)
+	if domainErr != nil {
+		slog.Error("SSOLogin: get domains with role failed", "error", domainErr, "user_id", userID)
+	}
+	if domainsWithRole == nil {
+		domainsWithRole = []*service.DomainWithRoleInfo{}
+	}
+
+	roleCodes, roleErr := h.permSvc.GetUserRoleCodesForDomain(c.Request.Context(), userID, currentDomainID)
 	if roleErr != nil {
-		slog.Error("SSOLogin: get user role codes failed", "error", roleErr, "user_id", userID)
+		slog.Error("SSOLogin: get user role codes for domain failed", "error", roleErr, "user_id", userID, "domain_id", currentDomainID)
 	}
 	if roleCodes == nil {
 		roleCodes = []string{}
@@ -711,7 +786,7 @@ func (h *AuthHandler) SSOLogin(c *gin.Context) {
 			"is_active": isActive,
 		},
 		"permissions":       permissions,
-		"domains":           domains,
+		"domains":           domainsWithRole,
 		"current_domain_id": currentDomainID,
 		"role_codes":        roleCodes,
 	})

@@ -64,17 +64,22 @@ func (s *NavigationLinkService) Create(ctx context.Context, d *model.NavigationL
 		return nil, err
 	}
 
+	// 未指定领域时默认归属领域 1
+	if d.DomainID <= 0 {
+		d.DomainID = 1
+	}
+
 	now := time.Now().Format(DateTimeFormat)
 	query := `
 		INSERT INTO bdopsflow_navigation_links
-			(name, description, url, width, display_mode, height_px, sort_order, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(name, description, url, width, display_mode, height_px, sort_order, enabled, domain_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	stmt := rqlite.ParameterizedStatement{
 		Query: query,
 		Arguments: []interface{}{
 			d.Name, d.Description, d.URL, d.Width, d.DisplayMode,
-			nullableInt(d.HeightPx), d.SortOrder, d.Enabled, now, now,
+			nullableInt(d.HeightPx), d.SortOrder, d.Enabled, d.DomainID, now, now,
 		},
 	}
 
@@ -104,13 +109,13 @@ func (s *NavigationLinkService) Create(ctx context.Context, d *model.NavigationL
 }
 
 // Update 更新导航链接。当 URL 变更时自动重新触发 favicon 抓取。
-func (s *NavigationLinkService) Update(ctx context.Context, id int64, d *model.NavigationLink) error {
+func (s *NavigationLinkService) Update(ctx context.Context, id int64, d *model.NavigationLink, domainID ...int64) error {
 	if err := validateNavigation(d); err != nil {
 		return err
 	}
 
-	// 读取旧记录以判断 URL 是否变更
-	old, err := s.GetByID(ctx, id)
+	// 读取旧记录以判断 URL 是否变更（同时校验领域）
+	old, err := s.GetByID(ctx, id, domainID...)
 	if err != nil {
 		return err
 	}
@@ -122,12 +127,18 @@ func (s *NavigationLinkService) Update(ctx context.Context, id int64, d *model.N
 		    height_px = ?, sort_order = ?, enabled = ?, updated_at = ?
 		WHERE id = ?
 	`
+	args := []interface{}{
+		d.Name, d.Description, d.URL, d.Width, d.DisplayMode,
+		nullableInt(d.HeightPx), d.SortOrder, d.Enabled, now, id,
+	}
+	// 按当前领域隔离：只能更新当前领域的导航链接
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
-		Query: query,
-		Arguments: []interface{}{
-			d.Name, d.Description, d.URL, d.Width, d.DisplayMode,
-			nullableInt(d.HeightPx), d.SortOrder, d.Enabled, now, id,
-		},
+		Query:     query,
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -152,11 +163,17 @@ func (s *NavigationLinkService) Update(ctx context.Context, id int64, d *model.N
 }
 
 // Delete 删除导航链接
-func (s *NavigationLinkService) Delete(ctx context.Context, id int64) error {
+func (s *NavigationLinkService) Delete(ctx context.Context, id int64, domainID ...int64) error {
 	query := `DELETE FROM bdopsflow_navigation_links WHERE id = ?`
+	args := []interface{}{id}
+	// 按当前领域隔离：只能删除当前领域的导航链接
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{id},
+		Arguments: args,
 	}
 
 	result, err := s.db.WriteOneParameterized(stmt)
@@ -176,27 +193,33 @@ func (s *NavigationLinkService) Delete(ctx context.Context, id int64) error {
 }
 
 // ListEnabled 列出启用的导航链接（Dashboard 首页用）
-func (s *NavigationLinkService) ListEnabled(ctx context.Context) ([]model.NavigationLink, error) {
-	return s.list(ctx, true)
+func (s *NavigationLinkService) ListEnabled(ctx context.Context, domainID ...int64) ([]model.NavigationLink, error) {
+	return s.list(ctx, true, domainID...)
 }
 
 // ListAll 列出全部导航链接（管理页用）
-func (s *NavigationLinkService) ListAll(ctx context.Context) ([]model.NavigationLink, error) {
-	return s.list(ctx, false)
+func (s *NavigationLinkService) ListAll(ctx context.Context, domainID ...int64) ([]model.NavigationLink, error) {
+	return s.list(ctx, false, domainID...)
 }
 
-func (s *NavigationLinkService) list(ctx context.Context, onlyEnabled bool) ([]model.NavigationLink, error) {
-	var stmt rqlite.ParameterizedStatement
+func (s *NavigationLinkService) list(ctx context.Context, onlyEnabled bool, domainID ...int64) ([]model.NavigationLink, error) {
+	where := ""
+	args := []interface{}{}
+	if len(domainID) > 0 && domainID[0] > 0 {
+		where = " WHERE domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	if onlyEnabled {
-		stmt = rqlite.ParameterizedStatement{
-			Query: `SELECT id, name, description, url, width, display_mode, height_px, icon_data, icon_fetched_at, sort_order, enabled, created_at, updated_at
-					FROM bdopsflow_navigation_links WHERE enabled = 1 ORDER BY sort_order ASC, id ASC`,
+		if where == "" {
+			where = " WHERE enabled = 1"
+		} else {
+			where += " AND enabled = 1"
 		}
-	} else {
-		stmt = rqlite.ParameterizedStatement{
-			Query: `SELECT id, name, description, url, width, display_mode, height_px, icon_data, icon_fetched_at, sort_order, enabled, created_at, updated_at
-					FROM bdopsflow_navigation_links ORDER BY sort_order ASC, id ASC`,
-		}
+	}
+	stmt := rqlite.ParameterizedStatement{
+		Query: `SELECT id, name, description, url, width, display_mode, height_px, icon_data, icon_fetched_at, sort_order, enabled, created_at, updated_at
+				FROM bdopsflow_navigation_links` + where + ` ORDER BY sort_order ASC, id ASC`,
+		Arguments: args,
 	}
 
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -211,12 +234,18 @@ func (s *NavigationLinkService) list(ctx context.Context, onlyEnabled bool) ([]m
 }
 
 // GetByID 获取单个导航链接
-func (s *NavigationLinkService) GetByID(ctx context.Context, id int64) (*model.NavigationLink, error) {
+func (s *NavigationLinkService) GetByID(ctx context.Context, id int64, domainID ...int64) (*model.NavigationLink, error) {
 	query := `SELECT id, name, description, url, width, display_mode, height_px, icon_data, icon_fetched_at, sort_order, enabled, created_at, updated_at
 			  FROM bdopsflow_navigation_links WHERE id = ?`
+	args := []interface{}{id}
+	// 按当前领域隔离：只能读取当前领域的导航链接
+	if len(domainID) > 0 && domainID[0] > 0 {
+		query += " AND domain_id = ?"
+		args = append(args, domainID[0])
+	}
 	stmt := rqlite.ParameterizedStatement{
 		Query:     query,
-		Arguments: []interface{}{id},
+		Arguments: args,
 	}
 
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -238,7 +267,7 @@ func (s *NavigationLinkService) GetByID(ctx context.Context, id int64) (*model.N
 }
 
 // Reorder 批量更新排序（rqlite 单次 Raft 提交）
-func (s *NavigationLinkService) Reorder(ctx context.Context, items []model.NavigationReorderItem) error {
+func (s *NavigationLinkService) Reorder(ctx context.Context, items []model.NavigationReorderItem, domainID ...int64) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -251,9 +280,15 @@ func (s *NavigationLinkService) Reorder(ctx context.Context, items []model.Navig
 		if item.SortOrder < 0 {
 			return ErrNavigationInvalidSortOrder
 		}
+		query := `UPDATE bdopsflow_navigation_links SET sort_order = ?, updated_at = ? WHERE id = ?`
+		args := []interface{}{item.SortOrder, now, item.ID}
+		if len(domainID) > 0 && domainID[0] > 0 {
+			query += " AND domain_id = ?"
+			args = append(args, domainID[0])
+		}
 		stmts = append(stmts, rqlite.ParameterizedStatement{
-			Query:     `UPDATE bdopsflow_navigation_links SET sort_order = ?, updated_at = ? WHERE id = ?`,
-			Arguments: []interface{}{item.SortOrder, now, item.ID},
+			Query:     query,
+			Arguments: args,
 		})
 	}
 
@@ -288,8 +323,8 @@ func (s *NavigationLinkService) UpdateIcon(ctx context.Context, id int64, iconDa
 }
 
 // RefreshIcon 手动触发重新抓取指定导航的 favicon
-func (s *NavigationLinkService) RefreshIcon(ctx context.Context, id int64) (*model.NavigationLink, error) {
-	d, err := s.GetByID(ctx, id)
+func (s *NavigationLinkService) RefreshIcon(ctx context.Context, id int64, domainID ...int64) (*model.NavigationLink, error) {
+	d, err := s.GetByID(ctx, id, domainID...)
 	if err != nil {
 		return nil, err
 	}

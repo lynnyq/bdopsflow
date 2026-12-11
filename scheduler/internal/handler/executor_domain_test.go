@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	rqlite "github.com/rqlite/gorqlite"
 	"github.com/lynnyq/bdopsflow/scheduler/internal/model"
+	rqlite "github.com/rqlite/gorqlite"
 )
 
 // === NewExecutorDomainHandler 测试 ===
