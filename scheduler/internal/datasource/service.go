@@ -297,8 +297,8 @@ func (s *DatasourceService) TestDatasource(ctx context.Context, id int64) error 
 }
 
 func (s *DatasourceService) GrantPermission(ctx context.Context, perm *model.DatasourcePermission) error {
-	if perm.RoleID == nil && perm.UserID == nil {
-		return fmt.Errorf("role_id or user_id is required")
+	if perm.RoleID == nil && perm.UserID == nil && perm.DomainID == nil {
+		return fmt.Errorf("role_id, user_id or domain_id is required")
 	}
 
 	if !IsValidPermissionType(perm.PermissionType) {
@@ -313,21 +313,23 @@ func (s *DatasourceService) GrantPermission(ctx context.Context, perm *model.Dat
 		}
 		inClause := strings.Join(placeholders, ",")
 
-		var deleteQuery string
-		var deleteArgs []interface{}
-		if perm.UserID != nil {
-			deleteQuery = fmt.Sprintf(
-				"DELETE FROM bdopsflow_datasource_permissions WHERE datasource_id = ? AND user_id = ? AND permission_type IN (%s)",
-				inClause,
-			)
-			deleteArgs = []interface{}{perm.DatasourceID, *perm.UserID}
-		} else {
-			deleteQuery = fmt.Sprintf(
-				"DELETE FROM bdopsflow_datasource_permissions WHERE datasource_id = ? AND role_id = ? AND permission_type IN (%s)",
-				inClause,
-			)
-			deleteArgs = []interface{}{perm.DatasourceID, *perm.RoleID}
+		// 授权对象三选一：用户、角色、领域
+		var scopeCond string
+		var scopeArg interface{}
+		switch {
+		case perm.UserID != nil:
+			scopeCond, scopeArg = "user_id = ?", *perm.UserID
+		case perm.RoleID != nil:
+			scopeCond, scopeArg = "role_id = ?", *perm.RoleID
+		default:
+			scopeCond, scopeArg = "domain_id = ?", *perm.DomainID
 		}
+
+		deleteQuery := fmt.Sprintf(
+			"DELETE FROM bdopsflow_datasource_permissions WHERE datasource_id = ? AND %s AND permission_type IN (%s)",
+			scopeCond, inClause,
+		)
+		deleteArgs := []interface{}{perm.DatasourceID, scopeArg}
 		for _, p := range includedPerms {
 			deleteArgs = append(deleteArgs, p)
 		}
@@ -351,11 +353,15 @@ func (s *DatasourceService) GrantPermission(ctx context.Context, perm *model.Dat
 	if perm.UserID != nil {
 		userIDVal = *perm.UserID
 	}
+	var domainIDVal interface{}
+	if perm.DomainID != nil {
+		domainIDVal = *perm.DomainID
+	}
 
 	now := time.Now().Format(dsDateTimeFormat)
 	insertStmt := rqlite.ParameterizedStatement{
-		Query:     "INSERT INTO bdopsflow_datasource_permissions (datasource_id, role_id, user_id, permission_type, granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?)",
-		Arguments: []interface{}{perm.DatasourceID, roleIDVal, userIDVal, perm.PermissionType, grantedBy, now},
+		Query:     "INSERT INTO bdopsflow_datasource_permissions (datasource_id, role_id, user_id, domain_id, permission_type, granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		Arguments: []interface{}{perm.DatasourceID, roleIDVal, userIDVal, domainIDVal, perm.PermissionType, grantedBy, now},
 	}
 	result, err := s.db.WriteOneParameterized(insertStmt)
 	if err != nil {
@@ -512,7 +518,7 @@ func (s *DatasourceService) CheckDatasourcePermission(userID int64, dsID int64, 
 
 func (s *DatasourceService) GetPermissions(ctx context.Context, datasourceID int64) ([]*model.DatasourcePermission, error) {
 	stmt := rqlite.ParameterizedStatement{
-		Query:     "SELECT id, datasource_id, role_id, user_id, permission_type, granted_by, granted_at FROM bdopsflow_datasource_permissions WHERE datasource_id = ?",
+		Query:     "SELECT id, datasource_id, role_id, user_id, permission_type, granted_by, granted_at, domain_id FROM bdopsflow_datasource_permissions WHERE datasource_id = ?",
 		Arguments: []interface{}{datasourceID},
 	}
 	qr, err := s.db.QueryOneParameterized(stmt)
@@ -548,6 +554,10 @@ func (s *DatasourceService) GetPermissions(ctx context.Context, datasourceID int
 		if row[5] != nil {
 			grantedBy := dsRowInt64(row[5])
 			perm.GrantedBy = &grantedBy
+		}
+		if len(row) > 7 && row[7] != nil {
+			domainID := dsRowInt64(row[7])
+			perm.DomainID = &domainID
 		}
 
 		permissions = append(permissions, perm)

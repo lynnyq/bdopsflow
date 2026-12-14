@@ -417,7 +417,7 @@ func RequireInstancePermission(instancePermSvc *service.InstancePermissionServic
 }
 
 type DatasourcePermissionChecker interface {
-	HasDatasourcePermission(ctx context.Context, userID int64, datasourceID int64, permissionType string) (bool, error)
+	CheckDatasourceAccess(ctx context.Context, userID, currentDomainID, datasourceID int64, permissionType string) (allowed bool, crossDomain bool, err error)
 }
 
 func DatasourcePermissionMiddleware(instancePermSvc DatasourcePermissionChecker, permissionType string) gin.HandlerFunc {
@@ -447,9 +447,16 @@ func DatasourcePermissionMiddleware(instancePermSvc DatasourcePermissionChecker,
 			return
 		}
 
-		slog.Debug("checking datasource permission", "module", "middleware_auth", "user_id", userID.(int64), "datasource_id", datasourceID, "permission_type", permissionType)
+		var currentDomainID int64
+		if v, ok := c.Get("current_domain_id"); ok {
+			if d, ok := v.(int64); ok {
+				currentDomainID = d
+			}
+		}
 
-		ok, err := instancePermSvc.HasDatasourcePermission(c.Request.Context(), userID.(int64), datasourceID, permissionType)
+		slog.Debug("checking datasource permission", "module", "middleware_auth", "user_id", userID.(int64), "datasource_id", datasourceID, "permission_type", permissionType, "current_domain_id", currentDomainID)
+
+		ok, crossDomain, err := instancePermSvc.CheckDatasourceAccess(c.Request.Context(), userID.(int64), currentDomainID, datasourceID, permissionType)
 		if err != nil {
 			slog.Error("failed to check datasource permission", "module", "middleware_auth", "user_id", userID.(int64), "datasource_id", datasourceID, "permission_type", permissionType, "error", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to check permissions"})
@@ -457,10 +464,14 @@ func DatasourcePermissionMiddleware(instancePermSvc DatasourcePermissionChecker,
 			return
 		}
 		if !ok {
-			slog.Warn("datasource permission denied", "module", "middleware_auth", "user_id", userID.(int64), "datasource_id", datasourceID, "permission_type", permissionType)
+			slog.Warn("datasource permission denied", "module", "middleware_auth", "user_id", userID.(int64), "datasource_id", datasourceID, "permission_type", permissionType, "cross_domain", crossDomain)
 			c.JSON(http.StatusForbidden, gin.H{"error": "Insufficient permissions"})
 			c.Abort()
 			return
+		}
+		if crossDomain {
+			// 标记跨领域访问，供业务层在审计日志中体现
+			c.Set("cross_domain_access", true)
 		}
 		c.Next()
 	}

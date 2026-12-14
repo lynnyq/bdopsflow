@@ -37,6 +37,7 @@ type DatasourcePermission struct {
 	DatasourceID   int64  `db:"datasource_id" json:"datasource_id"`
 	RoleID         *int64 `db:"role_id" json:"role_id,omitempty"`
 	UserID         *int64 `db:"user_id" json:"user_id,omitempty"`
+	DomainID       *int64 `db:"domain_id" json:"domain_id,omitempty"`
 	PermissionType string `db:"permission_type" json:"permission_type"`
 	GrantedBy      *int64 `db:"granted_by" json:"granted_by,omitempty"`
 	GrantedAt      string `db:"granted_at" json:"granted_at"`

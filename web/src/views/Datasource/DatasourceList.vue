@@ -33,7 +33,12 @@
     <div class="table-wrapper">
       <el-table :data="datasources" v-loading="loading" stripe height="100%">
         <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="name" label="名称" :min-width="150" show-overflow-tooltip />
+        <el-table-column prop="name" label="名称" :min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.name }}
+            <el-tag v-if="row.cross_domain" size="small" type="warning" effect="plain">跨领域</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="type" label="类型" width="130" align="center">
           <template #default="{ row }">
             <el-tag effect="light">{{ dsTypeLabels[row.type] || row.type }}</el-tag>
@@ -111,7 +116,13 @@
             <el-button v-if="canManage(row)" type="warning" link size="small" @click="handlePermission(row)">
               <el-icon><Lock /></el-icon> 权限
             </el-button>
-            <el-button type="info" link size="small" @click="handlePoolStats(row)">
+            <el-button
+              v-if="hasPermLevel(row, 'query')"
+              type="info"
+              link
+              size="small"
+              @click="handlePoolStats(row)"
+            >
               <el-icon><Odometer /></el-icon> 连接池
             </el-button>
             <el-button v-if="canDelete(row)" type="danger" link size="small" @click="handleDelete(row)">

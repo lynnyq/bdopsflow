@@ -226,16 +226,19 @@ function findMenuDefByKey(key: string): MenuPermissionDef | undefined {
 
 /**
  * 递归判断某个菜单项（或其任意子菜单）是否对当前用户可见。
- * 父菜单只要有一个子菜单可见就视为可见；叶子菜单则检查其 resources 是否有匹配权限。
+ * 父菜单只要有一个子菜单可见就视为可见；叶子菜单则检查其 resources 是否有匹配权限，
+ * 标记了 allowDatasourceGrant 的菜单在用户持有数据源实例授权时同样可见。
  * @param menu - 菜单定义
  * @param hasAnyPermission - 判断是否拥有某资源任意权限的函数
+ * @param hasDatasourceGrant - 是否持有数据源实例授权
  * @returns 当前菜单是否可见
  */
-function deriveMenuVisibility(menu: MenuPermissionDef, hasAnyPermission: (resource: string) => boolean): boolean {
+function deriveMenuVisibility(menu: MenuPermissionDef, hasAnyPermission: (resource: string) => boolean, hasDatasourceGrant: boolean): boolean {
   if (menu.children && menu.children.length > 0) {
-    return menu.children.some(child => deriveMenuVisibility(child, hasAnyPermission))
+    return menu.children.some(child => deriveMenuVisibility(child, hasAnyPermission, hasDatasourceGrant))
   }
-  return menu.resources.some(r => hasAnyPermission(r))
+  return menu.resources.some(r => hasAnyPermission(r)) ||
+    (menu.allowDatasourceGrant === true && hasDatasourceGrant)
 }
 
 /**
@@ -271,7 +274,7 @@ router.beforeEach(async (to, _from, next) => {
   const menuPermission = to.meta.menuPermission as string | undefined
   if (menuPermission) {
     const menuDef = findMenuDefByKey(menuPermission)
-    if (menuDef && !deriveMenuVisibility(menuDef, authStore.hasAnyPermission.bind(authStore))) {
+    if (menuDef && !deriveMenuVisibility(menuDef, authStore.hasAnyPermission.bind(authStore), authStore.hasDatasourceGrant)) {
       if (to.path === '/') {
         next({ name: 'Profile' })
         return

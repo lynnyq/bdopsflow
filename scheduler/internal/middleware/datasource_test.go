@@ -11,11 +11,11 @@ import (
 )
 
 type mockInstancePermSvc struct {
-	hasDatasourcePermissionFn func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error)
+	checkDatasourceAccessFn func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error)
 }
 
-func (m *mockInstancePermSvc) HasDatasourcePermission(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-	return m.hasDatasourcePermissionFn(ctx, userID, dsID, permissionType)
+func (m *mockInstancePermSvc) CheckDatasourceAccess(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+	return m.checkDatasourceAccessFn(ctx, userID, currentDomainID, dsID, permissionType)
 }
 
 func setupDatasourcePermRouter(permSvc DatasourcePermissionChecker, action string, userID int64) *gin.Engine {
@@ -31,8 +31,8 @@ func setupDatasourcePermRouter(permSvc DatasourcePermissionChecker, action strin
 
 func TestDatasourcePermission_Allowed(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			return true, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			return true, false, nil
 		},
 	}
 
@@ -52,8 +52,8 @@ func TestDatasourcePermission_Allowed(t *testing.T) {
 
 func TestDatasourcePermission_Denied(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			return false, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			return false, false, nil
 		},
 	}
 
@@ -73,8 +73,8 @@ func TestDatasourcePermission_Denied(t *testing.T) {
 
 func TestDatasourcePermission_CheckError(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			return false, service.ErrInstancePermissionDenied
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			return false, false, service.ErrInstancePermissionDenied
 		},
 	}
 
@@ -94,9 +94,9 @@ func TestDatasourcePermission_CheckError(t *testing.T) {
 
 func TestDatasourcePermission_NoUserID(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			t.Error("HasDatasourcePermission should not be called without user_id")
-			return false, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			t.Error("CheckDatasourceAccess should not be called without user_id")
+			return false, false, nil
 		},
 	}
 
@@ -118,9 +118,9 @@ func TestDatasourcePermission_NoUserID(t *testing.T) {
 
 func TestDatasourcePermission_NoIDParam_PassesThrough(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			t.Error("HasDatasourcePermission should not be called when no :id param")
-			return false, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			t.Error("CheckDatasourceAccess should not be called when no :id param")
+			return false, false, nil
 		},
 	}
 
@@ -140,9 +140,9 @@ func TestDatasourcePermission_NoIDParam_PassesThrough(t *testing.T) {
 
 func TestDatasourcePermission_InvalidID_PassesThrough(t *testing.T) {
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			t.Error("HasDatasourcePermission should not be called for invalid :id param")
-			return false, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			t.Error("CheckDatasourceAccess should not be called for invalid :id param")
+			return false, false, nil
 		},
 	}
 
@@ -163,8 +163,8 @@ func TestDatasourcePermission_InvalidID_PassesThrough(t *testing.T) {
 func TestDatasourcePermission_AbortPreventsNextHandler(t *testing.T) {
 	nextCalled := false
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
-			return false, nil
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
+			return false, false, nil
 		},
 	}
 
@@ -189,11 +189,11 @@ func TestDatasourcePermission_CorrectParams(t *testing.T) {
 	var capturedAction string
 
 	permSvc := &mockInstancePermSvc{
-		hasDatasourcePermissionFn: func(ctx context.Context, userID int64, dsID int64, permissionType string) (bool, error) {
+		checkDatasourceAccessFn: func(ctx context.Context, userID, currentDomainID, dsID int64, permissionType string) (bool, bool, error) {
 			capturedUserID = userID
 			capturedDsID = dsID
 			capturedAction = permissionType
-			return true, nil
+			return true, false, nil
 		},
 	}
 

@@ -59,11 +59,11 @@ export const datasourceAPI = {
   supportedTypes: () =>
     api.get<string[]>('/datasources/types'),
   /**
-   * 为数据源分配权限给角色或用户。
+   * 为数据源分配权限给角色、用户或领域。
    * @param id - 数据源 ID
-   * @param data - 指定角色或用户 + 权限类型
+   * @param data - 指定角色/用户/领域 + 权限类型
    */
-  grantPermission: (id: number, data: { role_id?: number; user_id?: number; permission_type: string }) =>
+  grantPermission: (id: number, data: { role_id?: number; user_id?: number; domain_id?: number; permission_type: string }) =>
     api.post(`/datasources/${id}/permissions`, data),
   /**
    * 更新已存在的权限记录（修改权限类型）。

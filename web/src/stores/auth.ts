@@ -29,6 +29,8 @@ export const useAuthStore = defineStore('auth', () => {
   const currentDomainId = ref<number | null>(null)
   // 当前用户的角色编码列表（如 system_admin, domain_admin）
   const roleCodes = ref<string[]>([])
+  // 是否持有数据源实例授权（用户/角色/领域级），用于展示跨领域查询入口
+  const hasDatasourceGrant = ref(false)
 
   /** 判断当前用户是否为管理员（系统管理员或领域管理员） */
   const isAdmin = computed(() => {
@@ -135,7 +137,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await switchDomainAPI(domainId)
       const { token: newToken, refresh_token: newRefreshToken, permissions: newPermissions,
-              current_domain_id, role_codes, domains: newDomains } = response.data
+              current_domain_id, role_codes, domains: newDomains, has_datasource_grant } = response.data
       setToken(newToken)
       if (newRefreshToken) {
         setRefreshToken(newRefreshToken)
@@ -143,6 +145,7 @@ export const useAuthStore = defineStore('auth', () => {
       setPermissions(newPermissions)
       setCurrentDomainId(current_domain_id)
       setRoleCodes(role_codes || [])
+      hasDatasourceGrant.value = !!has_datasource_grant
       if (newDomains && newDomains.length > 0) {
         setDomains(newDomains)
       }
@@ -165,6 +168,7 @@ export const useAuthStore = defineStore('auth', () => {
     domains.value = []
     currentDomainId.value = null
     roleCodes.value = []
+    hasDatasourceGrant.value = false
     sessionStorage.removeItem('token')
     sessionStorage.removeItem('refresh_token')
     // 清理该用户的 SQL 标签页（按领域分键）及全部元数据缓存
@@ -211,7 +215,7 @@ export const useAuthStore = defineStore('auth', () => {
     await fetchPublicKey()
     const encryptedPassword = encryptPassword(password)
     const response = await authAPI.login({ username, password: encryptedPassword })
-    const { token: newToken, refresh_token: newRefreshToken, user: newUser, permissions: newPermissions, domains: newDomains, current_domain_id, role_codes } = response.data
+    const { token: newToken, refresh_token: newRefreshToken, user: newUser, permissions: newPermissions, domains: newDomains, current_domain_id, role_codes, has_datasource_grant } = response.data
     setToken(newToken)
     if (newRefreshToken) {
       setRefreshToken(newRefreshToken)
@@ -221,6 +225,7 @@ export const useAuthStore = defineStore('auth', () => {
     setDomains(newDomains)
     setCurrentDomainId(current_domain_id)
     setRoleCodes(role_codes || [])
+    hasDatasourceGrant.value = !!has_datasource_grant
     return newUser
   }
 
@@ -239,7 +244,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     const encryptedPassword = encryptPasswordSSO(password)
     const response = await authAPI.ssoLogin({ username, password: encryptedPassword })
-    const { token: newToken, refresh_token: newRefreshToken, user: newUser, permissions: newPermissions, domains: newDomains, current_domain_id, role_codes } = response.data
+    const { token: newToken, refresh_token: newRefreshToken, user: newUser, permissions: newPermissions, domains: newDomains, current_domain_id, role_codes, has_datasource_grant } = response.data
     setToken(newToken)
     if (newRefreshToken) {
       setRefreshToken(newRefreshToken)
@@ -249,6 +254,7 @@ export const useAuthStore = defineStore('auth', () => {
     setDomains(newDomains)
     setCurrentDomainId(current_domain_id)
     setRoleCodes(role_codes || [])
+    hasDatasourceGrant.value = !!has_datasource_grant
     return newUser
   }
 
@@ -261,12 +267,13 @@ export const useAuthStore = defineStore('auth', () => {
     if (!token.value) return null
     try {
       const response = await authAPI.getCurrentUser()
-      const { user: currentUser, permissions: currentPermissions, domains: currentDomains, current_domain_id, role_codes } = response.data
+      const { user: currentUser, permissions: currentPermissions, domains: currentDomains, current_domain_id, role_codes, has_datasource_grant } = response.data
       user.value = currentUser
       permissions.value = currentPermissions
       domains.value = currentDomains
       currentDomainId.value = current_domain_id
       roleCodes.value = role_codes || []
+      hasDatasourceGrant.value = !!has_datasource_grant
       await fetchPublicKey()
       return user.value
     } catch (error) {
@@ -286,6 +293,7 @@ export const useAuthStore = defineStore('auth', () => {
     domains,
     currentDomainId,
     roleCodes,
+    hasDatasourceGrant,
     ssoEnabled,
     isAdmin,
     isSystemAdmin,

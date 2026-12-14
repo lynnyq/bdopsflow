@@ -987,7 +987,7 @@ func TestDatasourceHandler_FillUserPermissions_EmptyDatasources(t *testing.T) {
 		}
 	}()
 
-	h.fillUserPermissions(c.Request.Context(), 1, []*model.Datasource{})
+	h.fillUserPermissions(c.Request.Context(), 1, 0, []*model.Datasource{})
 }
 
 // TestDatasourceHandler_FillUserPermissions_NilServices 测试 fillUserPermissions 在 services 为 nil 但 datasources 非空时
@@ -1010,7 +1010,7 @@ func TestDatasourceHandler_FillUserPermissions_NilServices(t *testing.T) {
 		}
 	}()
 
-	h.fillUserPermissions(c.Request.Context(), 1, datasources)
+	h.fillUserPermissions(c.Request.Context(), 1, 0, datasources)
 }
 
 // TestPickHigherPermission_AllCases 测试 pickHigherPermission 的所有组合

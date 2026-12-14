@@ -19,29 +19,45 @@ import (
 )
 
 type AuthHandler struct {
-	authSvc    *service.AuthService
-	permSvc    *service.PermissionService
-	rsaUtil    *rsautil.RSAUtil
-	ssoEnabled bool
-	ssoUrl     string
-	ssoRsaUtil *rsautil.RSAUtil
-	ssoTimeout time.Duration
+	authSvc         *service.AuthService
+	permSvc         *service.PermissionService
+	instancePermSvc *service.InstancePermissionService
+	rsaUtil         *rsautil.RSAUtil
+	ssoEnabled      bool
+	ssoUrl          string
+	ssoRsaUtil      *rsautil.RSAUtil
+	ssoTimeout      time.Duration
 }
 
-func NewAuthHandler(authSvc *service.AuthService, permSvc *service.PermissionService, rsaUtil *rsautil.RSAUtil, ssoEnabled bool, ssoUrl string, ssoRsaUtil *rsautil.RSAUtil, ssoTimeout int) *AuthHandler {
+func NewAuthHandler(authSvc *service.AuthService, permSvc *service.PermissionService, instancePermSvc *service.InstancePermissionService, rsaUtil *rsautil.RSAUtil, ssoEnabled bool, ssoUrl string, ssoRsaUtil *rsautil.RSAUtil, ssoTimeout int) *AuthHandler {
 	timeout := time.Duration(ssoTimeout) * time.Second
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	return &AuthHandler{
-		authSvc:    authSvc,
-		permSvc:    permSvc,
-		rsaUtil:    rsaUtil,
-		ssoEnabled: ssoEnabled,
-		ssoUrl:     ssoUrl,
-		ssoRsaUtil: ssoRsaUtil,
-		ssoTimeout: timeout,
+		authSvc:         authSvc,
+		permSvc:         permSvc,
+		instancePermSvc: instancePermSvc,
+		rsaUtil:         rsaUtil,
+		ssoEnabled:      ssoEnabled,
+		ssoUrl:          ssoUrl,
+		ssoRsaUtil:      ssoRsaUtil,
+		ssoTimeout:      timeout,
 	}
+}
+
+// hasDatasourceGrant 判断用户是否持有数据源实例授权，用于前端菜单可见性判断。
+// 查询失败时降级为 false，不影响登录主流程。
+func (h *AuthHandler) hasDatasourceGrant(ctx context.Context, userID int64) bool {
+	if h.instancePermSvc == nil {
+		return false
+	}
+	ok, err := h.instancePermSvc.HasAnyDatasourceGrant(ctx, userID)
+	if err != nil {
+		slog.Warn("failed to check datasource grant", "module", "auth", "user_id", userID, "error", err)
+		return false
+	}
+	return ok
 }
 
 func (h *AuthHandler) Login(c *gin.Context) {
@@ -194,10 +210,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			"email":     email,
 			"is_active": isActive,
 		},
-		"permissions":       permissions,
-		"domains":           domainsWithRole,
-		"current_domain_id": currentDomainID,
-		"role_codes":        roleCodes,
+		"permissions":          permissions,
+		"domains":              domainsWithRole,
+		"current_domain_id":    currentDomainID,
+		"role_codes":           roleCodes,
+		"has_datasource_grant": h.hasDatasourceGrant(c.Request.Context(), userID),
 	})
 }
 
@@ -422,10 +439,11 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"is_active":     userInfo.IsActive,
 			"last_login_at": lastLoginAtStr,
 		},
-		"permissions":       permissions,
-		"domains":           domainsWithRole,
-		"current_domain_id": currentDomainID,
-		"role_codes":        roleCodes,
+		"permissions":          permissions,
+		"domains":              domainsWithRole,
+		"current_domain_id":    currentDomainID,
+		"role_codes":           roleCodes,
+		"has_datasource_grant": h.hasDatasourceGrant(c.Request.Context(), uid),
 	})
 }
 
@@ -497,12 +515,13 @@ func (h *AuthHandler) SwitchDomain(c *gin.Context) {
 	}
 
 	Success(c, gin.H{
-		"token":             tokenString,
-		"refresh_token":     refreshToken,
-		"permissions":       permissions,
-		"current_domain_id": req.DomainID,
-		"role_codes":        roleCodes,
-		"domains":           domainsWithRole,
+		"token":                tokenString,
+		"refresh_token":        refreshToken,
+		"permissions":          permissions,
+		"current_domain_id":    req.DomainID,
+		"role_codes":           roleCodes,
+		"domains":              domainsWithRole,
+		"has_datasource_grant": h.hasDatasourceGrant(c.Request.Context(), uid),
 	})
 }
 
@@ -785,9 +804,10 @@ func (h *AuthHandler) SSOLogin(c *gin.Context) {
 			"email":     email,
 			"is_active": isActive,
 		},
-		"permissions":       permissions,
-		"domains":           domainsWithRole,
-		"current_domain_id": currentDomainID,
-		"role_codes":        roleCodes,
+		"permissions":          permissions,
+		"domains":              domainsWithRole,
+		"current_domain_id":    currentDomainID,
+		"role_codes":           roleCodes,
+		"has_datasource_grant": h.hasDatasourceGrant(c.Request.Context(), userID),
 	})
 }

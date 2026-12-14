@@ -461,20 +461,24 @@ CREATE TABLE IF NOT EXISTS bdopsflow_datasource_permissions (
     datasource_id INTEGER NOT NULL,
     role_id INTEGER,
     user_id INTEGER,
+    domain_id INTEGER,
     permission_type TEXT NOT NULL CHECK(permission_type IN ('query', 'read', 'update', 'delete', 'download', 'manage')),
     granted_by INTEGER,
     granted_at TEXT NOT NULL,
     FOREIGN KEY (datasource_id) REFERENCES bdopsflow_datasources(id) ON DELETE CASCADE,
     FOREIGN KEY (role_id) REFERENCES bdopsflow_roles(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES bdopsflow_users(id) ON DELETE CASCADE,
-    CHECK(role_id IS NOT NULL OR user_id IS NOT NULL),
+    FOREIGN KEY (domain_id) REFERENCES bdopsflow_domains(id) ON DELETE CASCADE,
+    CHECK(role_id IS NOT NULL OR user_id IS NOT NULL OR domain_id IS NOT NULL),
     UNIQUE(datasource_id, role_id, permission_type),
-    UNIQUE(datasource_id, user_id, permission_type)
+    UNIQUE(datasource_id, user_id, permission_type),
+    UNIQUE(datasource_id, domain_id, permission_type)
 );
 
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_ds_perms_datasource_id ON bdopsflow_datasource_permissions(datasource_id);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_ds_perms_role_id ON bdopsflow_datasource_permissions(role_id);
 CREATE INDEX IF NOT EXISTS idx_bdopsflow_ds_perms_user_id ON bdopsflow_datasource_permissions(user_id);
+CREATE INDEX IF NOT EXISTS idx_bdopsflow_ds_perms_domain_id ON bdopsflow_datasource_permissions(domain_id);
 
 -- 16. 保存的SQL表
 CREATE TABLE IF NOT EXISTS bdopsflow_saved_sql (

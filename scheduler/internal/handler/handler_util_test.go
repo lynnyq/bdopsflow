@@ -376,7 +376,7 @@ func TestIsExecutorOnline_AdditionalCases(t *testing.T) {
 // TestNewAuthHandler 测试 AuthHandler 构造函数
 func TestNewAuthHandler(t *testing.T) {
 	t.Run("with positive sso timeout", func(t *testing.T) {
-		h := NewAuthHandler(nil, nil, nil, true, "http://sso.example.com", nil, 30)
+		h := NewAuthHandler(nil, nil, nil, nil, true, "http://sso.example.com", nil, 30)
 		if h == nil {
 			t.Fatal("expected non-nil handler")
 		}
@@ -392,7 +392,7 @@ func TestNewAuthHandler(t *testing.T) {
 	})
 
 	t.Run("with zero sso timeout uses default", func(t *testing.T) {
-		h := NewAuthHandler(nil, nil, nil, false, "", nil, 0)
+		h := NewAuthHandler(nil, nil, nil, nil, false, "", nil, 0)
 		if h == nil {
 			t.Fatal("expected non-nil handler")
 		}
@@ -405,7 +405,7 @@ func TestNewAuthHandler(t *testing.T) {
 	})
 
 	t.Run("with negative sso timeout uses default", func(t *testing.T) {
-		h := NewAuthHandler(nil, nil, nil, false, "", nil, -5)
+		h := NewAuthHandler(nil, nil, nil, nil, false, "", nil, -5)
 		if h.ssoTimeout != 10*time.Second {
 			t.Errorf("expected default ssoTimeout 10s for negative input, got %v", h.ssoTimeout)
 		}

@@ -73,6 +73,7 @@ export const menuPermissionMap: MenuPermissionDef[] = [
         icon: 'Search',
         path: '/sql-query',
         resources: ['datasource'],
+        allowDatasourceGrant: true,  // 只持有数据源实例授权的用户也可进入
       },
       {
         key: 'query-history',
@@ -80,6 +81,7 @@ export const menuPermissionMap: MenuPermissionDef[] = [
         icon: 'List',
         path: '/query-history',
         resources: ['datasource'],
+        allowDatasourceGrant: true,
       },
       {
         key: 'saved-sql',
@@ -87,6 +89,7 @@ export const menuPermissionMap: MenuPermissionDef[] = [
         icon: 'Document',
         path: '/saved-sql',
         resources: ['datasource'],
+        allowDatasourceGrant: true,
       },
     ],
   },

@@ -38,7 +38,7 @@ func setupRoutes(router *gin.Engine, app *App) {
 	// Prometheus metrics 端点，无需认证，使用自定义 Registry（不含 Go runtime 指标）
 	router.GET("/metrics", gin.WrapH(metrics.Handler().(http.Handler)))
 
-	authHandler := handler.NewAuthHandler(app.authService, app.permissionService, app.rsaUtil, app.cfg.SSOEnabled, app.cfg.SSOUrl, app.ssoRsaUtil, app.cfg.SSOTimeout)
+	authHandler := handler.NewAuthHandler(app.authService, app.permissionService, app.instancePermSvc, app.rsaUtil, app.cfg.SSOEnabled, app.cfg.SSOUrl, app.ssoRsaUtil, app.cfg.SSOTimeout)
 	userAdminHandler := handler.NewUserAdminHandler(app.userAdminService)
 	router.POST("/api/auth/login", middleware.AuditMiddleware(app.auditLogService), authHandler.Login)
 	router.POST("/api/auth/sso-login", middleware.AuditMiddleware(app.auditLogService), authHandler.SSOLogin)
@@ -222,11 +222,13 @@ func setupRoutes(router *gin.Engine, app *App) {
 		}
 
 		dsHandler := handler.NewDatasourceHandler(app.dsService, app.dsManager, app.instancePermSvc, app.permissionService, app.domainAdminService, app.userAdminService)
-		queryHandler := handler.NewQueryHandler(app.dsService, app.dsManager, app.sysConfigService, app.dsCacheService, app.dsConcurrentService, app.redisClient, app.nodeID)
+		queryHandler := handler.NewQueryHandler(app.dsService, app.dsManager, app.sysConfigService, app.dsCacheService, app.dsConcurrentService, app.instancePermSvc, app.redisClient, app.nodeID)
 
 		datasources := protected.Group("/datasources")
 		{
-			datasources.GET("", middleware.RequirePermission(app.permissionService, "datasource", "read"), dsHandler.List)
+			// 列表权限在 Handler 内判定：当前领域有 datasource:read 时返回领域内数据源，
+			// 另外合并显式授权的跨领域数据源，避免跨领域用户被领域权限直接拦截。
+			datasources.GET("", dsHandler.List)
 			datasources.GET("/types", dsHandler.SupportedTypes)
 			datasources.POST("/test", middleware.RequirePermission(app.permissionService, "datasource", "create"), dsHandler.TestConnectionByParams)
 			datasources.POST("", middleware.RequirePermission(app.permissionService, "datasource", "create"), dsHandler.Create)

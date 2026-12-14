@@ -83,6 +83,7 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 		items := make([]gin.H, 0, len(datasources))
 		for _, ds := range datasources {
 			item := h.datasourceToMap(ds)
+			item["cross_domain"] = false
 			items = append(items, item)
 		}
 
@@ -95,38 +96,65 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 		return
 	}
 
-	// 按当前领域隔离：普通用户只查询当前领域的数据源
+	// 按当前领域隔离：领域内数据源 + 显式授权的跨领域数据源
 	domainID := currentDomainID(c)
 
-	var domainDatasources []*model.Datasource
-	if dsList, _, dsErr := h.dsService.Get(c.Request.Context(), domainID, dsType, 1, 10000, search); dsErr == nil {
-		domainDatasources = append(domainDatasources, dsList...)
+	// 领域内数据源需要 datasource:read 权限；无该权限时只返回显式授权的数据源
+	canReadDomain := false
+	if uID > 0 {
+		hasPerm, permErr := h.permSvc.HasPermission(c.Request.Context(), uID, "datasource", "read", domainID)
+		if permErr != nil {
+			slog.Warn("Datasource.List: failed to check datasource read permission", "module", "datasource", "user_id", uID, "domain_id", domainID, "error", permErr)
+		} else {
+			canReadDomain = hasPerm
+		}
 	}
-
-	permDatasourceIDs, _ := h.instancePermSvc.GetUserDatasourceIDs(c.Request.Context(), uID, "read")
 
 	seen := make(map[int64]bool)
 	var filtered []*model.Datasource
-	for _, ds := range domainDatasources {
-		if !seen[ds.ID] {
-			seen[ds.ID] = true
-			filtered = append(filtered, ds)
-		}
-	}
-	for _, dsID := range permDatasourceIDs {
-		if !seen[dsID] {
-			seen[dsID] = true
-			ds, dsErr := h.dsService.GetByID(c.Request.Context(), dsID)
-			if dsErr == nil && ds != nil && ds.DomainID == domainID {
-				// 按 search 关键字过滤（名称匹配，大小写不敏感）
-				if search == "" || (ds.Name != "" && strings.Contains(strings.ToLower(ds.Name), strings.ToLower(search))) {
+	if canReadDomain {
+		if dsList, _, dsErr := h.dsService.Get(c.Request.Context(), domainID, dsType, 1, 10000, search); dsErr == nil {
+			for _, ds := range dsList {
+				if !seen[ds.ID] {
+					seen[ds.ID] = true
 					filtered = append(filtered, ds)
 				}
 			}
 		}
 	}
 
-	h.fillUserPermissions(c.Request.Context(), uID, filtered)
+	// 显式授权（用户/角色/领域）是跨领域访问的唯一通道，需要一并返回
+	permDatasourceIDs, permIDsErr := h.instancePermSvc.GetUserDatasourceIDs(c.Request.Context(), uID, "read")
+	if permIDsErr != nil {
+		slog.Warn("Datasource.List: failed to get user datasource ids", "module", "datasource", "user_id", uID, "error", permIDsErr)
+	}
+	for _, dsID := range permDatasourceIDs {
+		if seen[dsID] {
+			continue
+		}
+		seen[dsID] = true
+		ds, dsErr := h.dsService.GetByID(c.Request.Context(), dsID)
+		if dsErr != nil || ds == nil {
+			continue
+		}
+		if dsType != "" && ds.Type != dsType {
+			continue
+		}
+		// 按 search 关键字过滤（名称匹配，大小写不敏感）
+		if search != "" && !strings.Contains(strings.ToLower(ds.Name), strings.ToLower(search)) {
+			continue
+		}
+		filtered = append(filtered, ds)
+	}
+
+	h.fillUserPermissions(c.Request.Context(), uID, domainID, filtered)
+
+	// 跨领域数据源对当前用户只读，收敛展示的权限级别，避免出现不可用的写操作入口
+	for _, ds := range filtered {
+		if domainID > 0 && ds.DomainID != domainID {
+			ds.UserPermission = capCrossDomainPermission(ds.UserPermission)
+		}
+	}
 
 	total := int64(len(filtered))
 	start := (page - 1) * pageSize
@@ -146,6 +174,7 @@ func (h *DatasourceHandler) List(c *gin.Context) {
 	items := make([]gin.H, 0, len(paged))
 	for _, ds := range paged {
 		item := h.datasourceToMap(ds)
+		item["cross_domain"] = domainID > 0 && ds.DomainID != domainID
 		items = append(items, item)
 	}
 
@@ -180,10 +209,6 @@ func (h *DatasourceHandler) Get(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), id)
 	if err != nil {
-		NotFound(c, "数据源不存在")
-		return
-	}
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -489,11 +514,6 @@ func (h *DatasourceHandler) TestConnection(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
-	// 按当前领域隔离：不能测试其他领域的数据源
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
-		NotFound(c, "数据源不存在")
-		return
-	}
 
 	c.Set("audit_resource_id", strconv.FormatInt(id, 10))
 	c.Set("audit_resource_name", ds.Name)
@@ -577,6 +597,7 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 	var req struct {
 		RoleID         *int64 `json:"role_id"`
 		UserID         *int64 `json:"user_id"`
+		DomainID       *int64 `json:"domain_id"`
 		PermissionType string `json:"permission_type" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -584,8 +605,8 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 		return
 	}
 
-	if req.RoleID == nil && req.UserID == nil {
-		BadRequest(c, "请选择授权对象（用户或角色）")
+	if req.RoleID == nil && req.UserID == nil && req.DomainID == nil {
+		BadRequest(c, "请选择授权对象（用户、角色或领域）")
 		return
 	}
 
@@ -599,8 +620,47 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 		BadRequest(c, "无效的数据源ID")
 		return
 	}
-	if !h.ensureDatasourceInDomain(c, dsID) {
+	ds, dsErr := h.dsService.GetByID(c.Request.Context(), dsID)
+	if dsErr != nil {
+		NotFound(c, "数据源不存在")
 		return
+	}
+	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
+		NotFound(c, "数据源不存在")
+		return
+	}
+
+	// 仅系统管理员可执行跨领域授权：其他管理员只能授权给数据源所属领域的用户或全局角色
+	role, _ := c.Get("role")
+	if operatorRole, _ := role.(string); operatorRole != "system_admin" {
+		if req.UserID != nil {
+			inDomain, checkErr := h.userAdminSvc.IsUserInDomain(c.Request.Context(), *req.UserID, ds.DomainID)
+			if checkErr != nil {
+				slog.Error("failed to check user domain for datasource grant", "module", "datasource", "datasource_id", dsID, "user_id", *req.UserID, "error", checkErr)
+				Fail(c, CodeQueryError, "校验授权对象失败")
+				return
+			}
+			if !inDomain {
+				Forbidden(c, "非系统管理员只能授权给数据源所属领域的用户")
+				return
+			}
+		}
+		if req.RoleID != nil {
+			inDomain, checkErr := h.userAdminSvc.AreRolesInDomain(c.Request.Context(), []int64{*req.RoleID}, ds.DomainID)
+			if checkErr != nil {
+				slog.Error("failed to check role domain for datasource grant", "module", "datasource", "datasource_id", dsID, "role_id", *req.RoleID, "error", checkErr)
+				Fail(c, CodeQueryError, "校验授权角色失败")
+				return
+			}
+			if !inDomain {
+				Forbidden(c, "非系统管理员只能授权给数据源所属领域或全局角色")
+				return
+			}
+		}
+		if req.DomainID != nil && *req.DomainID != ds.DomainID {
+			Forbidden(c, "非系统管理员只能授权给数据源所属领域")
+			return
+		}
 	}
 
 	userID, _ := c.Get("user_id")
@@ -612,6 +672,7 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 		DatasourceID:   dsID,
 		RoleID:         req.RoleID,
 		UserID:         req.UserID,
+		DomainID:       req.DomainID,
 		PermissionType: req.PermissionType,
 		GrantedBy:      int64Ptr(grantUID),
 		GrantedAt:      "",
@@ -633,7 +694,9 @@ func (h *DatasourceHandler) GrantPermission(c *gin.Context) {
 	// 审计日志：记录授权的数据源 ID、权限类型和授权对象
 	c.Set("audit_resource_id", strconv.FormatInt(dsID, 10))
 	target := "未知"
-	if req.RoleID != nil {
+	if req.DomainID != nil {
+		target = fmt.Sprintf("领域ID: %d", *req.DomainID)
+	} else if req.RoleID != nil {
 		target = fmt.Sprintf("角色ID: %d", *req.RoleID)
 	} else if req.UserID != nil {
 		target = fmt.Sprintf("用户ID: %d", *req.UserID)
@@ -772,7 +835,7 @@ func (h *DatasourceHandler) fillDomainNames(ctx context.Context, datasources []*
 	}
 }
 
-func (h *DatasourceHandler) fillUserPermissions(ctx context.Context, userID int64, datasources []*model.Datasource) {
+func (h *DatasourceHandler) fillUserPermissions(ctx context.Context, userID, domainID int64, datasources []*model.Datasource) {
 	if len(datasources) == 0 {
 		return
 	}
@@ -801,12 +864,16 @@ func (h *DatasourceHandler) fillUserPermissions(ctx context.Context, userID int6
 			ds.UserPermission = perm
 		}
 
-		if ds.CreatedBy != nil && *ds.CreatedBy == userID {
-			ds.UserPermission = "manage"
-		}
+		// 跨领域数据源只认显式授权，创建者/领域管理员身份不提升权限，
+		// 避免前端展示出后端会拒绝的写操作入口。
+		if domainID <= 0 || ds.DomainID == domainID {
+			if ds.CreatedBy != nil && *ds.CreatedBy == userID {
+				ds.UserPermission = "manage"
+			}
 
-		if domainAdminMap[ds.DomainID] {
-			ds.UserPermission = pickHigherPermission(ds.UserPermission, "query")
+			if domainAdminMap[ds.DomainID] {
+				ds.UserPermission = pickHigherPermission(ds.UserPermission, "query")
+			}
 		}
 
 		if ds.UserPermission == "" {
@@ -833,6 +900,16 @@ func pickHigherPermission(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// capCrossDomainPermission 将跨领域数据源的权限级别收敛为只读（最多 download），
+// 与后端「跨领域仅允许 read/query/download」的规则保持一致。
+func capCrossDomainPermission(perm string) string {
+	switch perm {
+	case "update", "delete", "manage":
+		return "download"
+	}
+	return perm
 }
 
 func (h *DatasourceHandler) datasourceToMap(ds *model.Datasource) gin.H {

@@ -365,7 +365,8 @@ function deriveMenuVisibility(menu: MenuPermissionDef): boolean {
   if (menu.children && menu.children.length > 0) {
     return menu.children.some(child => deriveMenuVisibility(child))
   }
-  return menu.resources.some(r => authStore.hasAnyPermission(r))
+  return menu.resources.some(r => authStore.hasAnyPermission(r)) ||
+    (menu.allowDatasourceGrant === true && authStore.hasDatasourceGrant)
 }
 
 /**

@@ -22,6 +22,16 @@ func IsValidPermissionType(permType string) bool {
 	return validPermissionTypes[permType]
 }
 
+// IsCrossDomainReadablePermission 判断权限类型是否属于跨领域访问允许的只读范围。
+// 跨领域只开放 read/query/download，写操作（update/delete/manage）仍限制在数据源所属领域内。
+func IsCrossDomainReadablePermission(permType string) bool {
+	switch permType {
+	case "read", "query", "download":
+		return true
+	}
+	return false
+}
+
 func GetIncludedPermissions(permType string) []string {
 	included, ok := permissionIncludes[permType]
 	if !ok {

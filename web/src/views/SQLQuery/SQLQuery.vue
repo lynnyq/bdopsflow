@@ -80,10 +80,19 @@
                 <el-option
                   v-for="ds in datasources"
                   :key="ds.id"
-                  :label="ds.name"
+                  :label="ds.cross_domain && ds.domain_name ? `${ds.name}（${ds.domain_name}）` : ds.name"
                   :value="ds.id"
                 >
                   <span>{{ ds.name }}</span>
+                  <el-tag
+                    v-if="ds.cross_domain"
+                    size="small"
+                    type="warning"
+                    effect="plain"
+                    class="cross-domain-tag"
+                  >
+                    跨领域
+                  </el-tag>
                   <el-tag
                     size="small"
                     effect="light"
@@ -3428,6 +3437,12 @@ window.addEventListener('beforeunload', handleBeforeUnload);
 
 /* === .type-tag 样式定义 === */
 .type-tag {
+  margin-left: var(--space-2);
+  font-size: 12px;
+}
+
+/* === .cross-domain-tag 样式定义（跨领域授权数据源标记） === */
+.cross-domain-tag {
   margin-left: var(--space-2);
   font-size: 12px;
 }

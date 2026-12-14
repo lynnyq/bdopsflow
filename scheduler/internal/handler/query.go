@@ -17,6 +17,7 @@ import (
 	"github.com/lynnyq/bdopsflow/scheduler/internal/datasource/driver"
 	"github.com/lynnyq/bdopsflow/scheduler/internal/metrics"
 	"github.com/lynnyq/bdopsflow/scheduler/internal/model"
+	"github.com/lynnyq/bdopsflow/scheduler/internal/service"
 	sysconfig "github.com/lynnyq/bdopsflow/scheduler/internal/system_config"
 	"github.com/redis/go-redis/v9"
 )
@@ -27,6 +28,7 @@ type QueryHandler struct {
 	configService     *sysconfig.Service
 	cacheService      *datasource.CacheService
 	concurrentService *datasource.ConcurrentService
+	instancePermSvc   *service.InstancePermissionService
 	registry          queryRegistry
 
 	// 运行时配置缓存（用于热更新）
@@ -57,7 +59,7 @@ type queryRegistry interface {
 	UnregisterObserver(observer QueryObserver)
 }
 
-func NewQueryHandler(dsService *datasource.DatasourceService, manager *datasource.Manager, configService *sysconfig.Service, cacheService *datasource.CacheService, concurrentService *datasource.ConcurrentService, redisClient *redis.Client, nodeID string) *QueryHandler {
+func NewQueryHandler(dsService *datasource.DatasourceService, manager *datasource.Manager, configService *sysconfig.Service, cacheService *datasource.CacheService, concurrentService *datasource.ConcurrentService, instancePermSvc *service.InstancePermissionService, redisClient *redis.Client, nodeID string) *QueryHandler {
 	var registry queryRegistry
 	if redisClient != nil {
 		registry = NewDistributedQueryRegistry(redisClient, nodeID)
@@ -74,6 +76,7 @@ func NewQueryHandler(dsService *datasource.DatasourceService, manager *datasourc
 		configService:     configService,
 		cacheService:      cacheService,
 		concurrentService: concurrentService,
+		instancePermSvc:   instancePermSvc,
 		registry:          registry,
 	}
 
@@ -136,18 +139,13 @@ func (h *QueryHandler) Execute(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
-	// 按当前领域隔离：不能查询其他领域的数据源
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
-		NotFound(c, "数据源不存在")
-		return
-	}
 
 	// 设置审计日志上下文：记录查询的目标数据源、数据库和 SQL 预览，
 	// 便于审计时追踪“谁在哪个数据源上执行了什么 SQL”。
 	// 放在 ds 查询之后，确保数据源存在再记录，且能拿到数据源名称。
 	c.Set("audit_resource_id", strconv.FormatInt(req.DatasourceID, 10))
 	c.Set("audit_resource_name", ds.Name)
-	c.Set("audit_detail", fmt.Sprintf("数据源: %s (ID: %d)\n数据库: %s\nSQL预览: %s", ds.Name, req.DatasourceID, defaultDBName(req.Database), sqlPreview))
+	c.Set("audit_detail", crossDomainAuditPrefix(c)+fmt.Sprintf("数据源: %s (ID: %d)\n数据库: %s\nSQL预览: %s", ds.Name, req.DatasourceID, defaultDBName(req.Database), sqlPreview))
 	if !ds.IsEnabled {
 		slog.Warn("datasource is disabled", "datasource_id", req.DatasourceID, "name", ds.Name)
 		Fail(c, CodeQueryDisabled, "数据源已被禁用，无法执行查询")
@@ -375,11 +373,6 @@ func (h *QueryHandler) GetMetadata(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
-	// 按当前领域隔离：不能访问其他领域的数据源元数据
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
-		NotFound(c, "数据源不存在")
-		return
-	}
 
 	// 直接从 configService 读取，确保配置修改后立即生效
 	metadataTimeout := h.configService.GetInt("datasource.metadata_timeout")
@@ -578,11 +571,6 @@ func (h *QueryHandler) ExportCSV(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
-	// 按当前领域隔离：不能导出其他领域的数据源
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
-		NotFound(c, "数据源不存在")
-		return
-	}
 
 	if !h.isSelectOnly(req.SQL, ds.AllowWriteSQL, ds.Type) {
 		Fail(c, CodeQueryConnectFailed, "仅允许执行SELECT查询，DML/DDL操作需要数据源管理员启用写入权限")
@@ -593,7 +581,7 @@ func (h *QueryHandler) ExportCSV(c *gin.Context) {
 	// 便于审计追踪“谁导出了哪个数据源的什么数据、导出规模多大”。
 	c.Set("audit_resource_id", strconv.FormatInt(req.DatasourceID, 10))
 	c.Set("audit_resource_name", ds.Name)
-	c.Set("audit_detail", fmt.Sprintf("数据源: %s (ID: %d)\n数据库: %s\nSQL预览: %s\n最大导出行数: %d", ds.Name, req.DatasourceID, defaultDBName(req.Database), truncateSQLPreview(req.SQL), maxExportRows))
+	c.Set("audit_detail", crossDomainAuditPrefix(c)+fmt.Sprintf("数据源: %s (ID: %d)\n数据库: %s\nSQL预览: %s\n最大导出行数: %d", ds.Name, req.DatasourceID, defaultDBName(req.Database), truncateSQLPreview(req.SQL), maxExportRows))
 
 	// 注意：导出不复用普通查询的缓存。
 	// 普通查询使用 datasource.default_limit 限制结果集，导出使用 datasource.max_export_rows，
@@ -793,8 +781,8 @@ func (h *QueryHandler) SaveSQL(c *gin.Context) {
 		saveDomainID = v
 	}
 
-	// 按当前领域隔离：已保存 SQL 只能关联当前领域的数据源
-	if ds, dsErr := h.dsService.GetByID(c.Request.Context(), req.DatasourceID); dsErr != nil || (saveDomainID > 0 && ds.DomainID != saveDomainID) {
+	// 已保存 SQL 只能关联当前领域数据源，跨领域数据源需要显式只读授权
+	if !h.datasourceReferenceAllowed(c, req.DatasourceID, saveDomainID) {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -885,8 +873,8 @@ func (h *QueryHandler) UpdateSavedSQL(c *gin.Context) {
 		updateUID = v
 	}
 
-	// 按当前领域隔离：已保存 SQL 只能关联当前领域的数据源
-	if ds, dsErr := h.dsService.GetByID(c.Request.Context(), req.DatasourceID); dsErr != nil || (currentDomainID(c) > 0 && ds.DomainID != currentDomainID(c)) {
+	// 已保存 SQL 只能关联当前领域数据源，跨领域数据源需要显式只读授权
+	if !h.datasourceReferenceAllowed(c, req.DatasourceID, currentDomainID(c)) {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -932,7 +920,7 @@ func (h *QueryHandler) DeleteSavedSQL(c *gin.Context) {
 	Success(c, nil)
 }
 
-// queryInCurrentDomain 校验查询所用数据源是否属于当前领域。
+// queryInCurrentDomain 校验查询所用数据源是否属于当前领域，或已对当前用户开放跨领域只读访问。
 func (h *QueryHandler) queryInCurrentDomain(c *gin.Context, q *RunningQuery) bool {
 	domainID := currentDomainID(c)
 	if domainID <= 0 {
@@ -942,7 +930,42 @@ func (h *QueryHandler) queryInCurrentDomain(c *gin.Context, q *RunningQuery) boo
 	if err != nil {
 		return false
 	}
-	return ds.DomainID == domainID
+	if ds.DomainID == domainID {
+		return true
+	}
+	// 跨领域：查询结果跟随数据源的跨领域只读授权，避免执行成功后取不到结果
+	return h.crossDomainDatasourceAllowed(c, q.DatasourceID)
+}
+
+// datasourceReferenceAllowed 校验当前用户能否引用指定数据源（如保存 SQL）。
+// 数据源属于当前领域时直接通过；跨领域时需要用户持有显式只读授权。
+func (h *QueryHandler) datasourceReferenceAllowed(c *gin.Context, dsID, domainID int64) bool {
+	ds, err := h.dsService.GetByID(c.Request.Context(), dsID)
+	if err != nil {
+		return false
+	}
+	if domainID <= 0 || ds.DomainID == domainID {
+		return true
+	}
+	return h.crossDomainDatasourceAllowed(c, dsID)
+}
+
+// crossDomainDatasourceAllowed 判定跨领域数据源是否对当前用户开放（显式授权或系统管理员）。
+func (h *QueryHandler) crossDomainDatasourceAllowed(c *gin.Context, dsID int64) bool {
+	if h.instancePermSvc == nil {
+		return false
+	}
+	userID, _ := c.Get("user_id")
+	uid, _ := userID.(int64)
+	if uid <= 0 {
+		return false
+	}
+	allowed, _, permErr := h.instancePermSvc.CheckDatasourceAccess(c.Request.Context(), uid, currentDomainID(c), dsID, "query")
+	if permErr != nil {
+		slog.Warn("failed to check cross-domain datasource access", "module", "query", "datasource_id", dsID, "user_id", uid, "error", permErr)
+		return false
+	}
+	return allowed
 }
 
 func (h *QueryHandler) GetResult(c *gin.Context) {
@@ -1145,11 +1168,6 @@ func (h *QueryHandler) GetPoolStats(c *gin.Context) {
 		NotFound(c, "数据源不存在")
 		return
 	}
-	// 按当前领域隔离：不能查看其他领域数据源的连接池
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
-		NotFound(c, "数据源不存在")
-		return
-	}
 
 	drv, err := h.manager.GetDriver(c.Request.Context(), ds)
 	if err != nil {
@@ -1205,11 +1223,6 @@ func (h *QueryHandler) ClearCache(c *gin.Context) {
 
 	ds, err := h.dsService.GetByID(c.Request.Context(), dsID)
 	if err != nil {
-		NotFound(c, "数据源不存在")
-		return
-	}
-	// 按当前领域隔离：不能清除其他领域数据源的缓存
-	if d := currentDomainID(c); d > 0 && ds.DomainID != d {
 		NotFound(c, "数据源不存在")
 		return
 	}
@@ -1316,4 +1329,14 @@ func defaultDBName(db string) string {
 		return "(默认)"
 	}
 	return db
+}
+
+// crossDomainAuditPrefix 返回跨领域访问的审计前缀，由数据源权限中间件打标。
+func crossDomainAuditPrefix(c *gin.Context) string {
+	if v, ok := c.Get("cross_domain_access"); ok {
+		if crossDomain, ok := v.(bool); ok && crossDomain {
+			return "[跨领域访问] "
+		}
+	}
+	return ""
 }

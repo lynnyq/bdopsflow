@@ -64,6 +64,7 @@ export interface LoginResponse {
   domains: DomainInfo[]         // 可访问领域列表
   current_domain_id: number     // 当前领域 ID
   role_codes: string[]          // 当前角色编码列表
+  has_datasource_grant: boolean // 是否持有数据源实例授权（跨领域查询入口）
 }
 
 /** 获取当前用户接口返回体 */
@@ -73,6 +74,7 @@ export interface CurrentUserResponse {
   domains: DomainInfo[]         // 可访问领域列表
   current_domain_id: number     // 当前领域 ID
   role_codes: string[]          // 当前角色编码列表
+  has_datasource_grant: boolean // 是否持有数据源实例授权（跨领域查询入口）
 }
 
 /** 切换领域接口返回体（不含 user / domains，因为切换领域时用户身份不变） */
@@ -83,6 +85,7 @@ export interface SwitchDomainResponse {
   current_domain_id: number     // 新领域 ID
   role_codes: string[]          // 新领域下的角色编码列表
   domains?: DomainInfo[]        // 当前用户可访问的所有领域（每个带 color + 领域内角色）
+  has_datasource_grant?: boolean // 是否持有数据源实例授权（跨领域查询入口）
 }
 
 // ============================================================================
@@ -347,6 +350,7 @@ export interface Datasource {
   domain_id: number       // 所属领域
   domain_name: string     // 领域名称（冗余）
   user_permission: string // 当前用户对此数据源的权限级别
+  cross_domain?: boolean  // 是否为显式授权的跨领域数据源（跨领域只读）
   is_enabled: boolean     // 是否启用
   allow_write_sql: boolean // 是否允许执行写 SQL
   test_status: string     // 连接测试结果
@@ -367,8 +371,9 @@ export interface Datasource {
 export interface DatasourcePermission {
   id: number              // 记录 ID
   datasource_id: number   // 数据源 ID
-  role_id: number | null  // 被授权角色（与 user_id 二选一）
-  user_id: number | null  // 被授权用户（与 role_id 二选一）
+  role_id: number | null  // 被授权角色（与 user_id/domain_id 三选一）
+  user_id: number | null  // 被授权用户（与 role_id/domain_id 三选一）
+  domain_id?: number | null // 被授权领域（与 user_id/role_id 三选一）
   permission_type: string // 权限类型，如 'read', 'write', 'admin'
   granted_by: number | null  // 授权操作者 ID
   granted_at: string      // 授权时间
@@ -399,6 +404,7 @@ export interface MenuPermissionDef {
   icon: string                    // Element Plus 图标名
   path: string                    // 对应路由路径（父菜单可为空）
   resources: string[]             // 该菜单需要的后端资源，任一拥有即可见
+  allowDatasourceGrant?: boolean  // 持有数据源实例授权时也可见（用于跨领域查询场景）
   children?: MenuPermissionDef[]  // 子菜单
 }
 

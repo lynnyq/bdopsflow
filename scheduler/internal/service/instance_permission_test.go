@@ -79,6 +79,8 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("系统管理员直接通过", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
+				// domain_id 查询返回 domain_id=1
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
 				// IsSystemAdmin 返回 count=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
 			},
@@ -107,8 +109,6 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("数据源不存在返回错误", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
-				// IsSystemAdmin 返回 count=0（非管理员）
-				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// domain_id 查询返回空（数据源不存在）
 				database.NewQueryResultWithRows(nil),
 			},
@@ -124,10 +124,10 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("领域管理员read权限通过", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
-				// IsSystemAdmin 返回 count=0
-				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// domain_id 查询返回 domain_id=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// IsDomainAdmin 返回 count=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
 			},
@@ -146,10 +146,10 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("创建者直接通过", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
-				// IsSystemAdmin 返回 count=0
-				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// domain_id 查询返回 domain_id=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// IsDomainAdmin 返回 count=0
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// created_by 查询返回 100（等于 userID）
@@ -170,10 +170,10 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("有权限记录允许访问", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
-				// IsSystemAdmin 返回 count=0
-				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// domain_id 查询返回 domain_id=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// IsDomainAdmin 返回 count=0
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// created_by 查询返回 200（不等于 userID=100）
@@ -196,10 +196,10 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 	t.Run("无权限记录拒绝访问", func(t *testing.T) {
 		db := &MockDB{
 			QueryResults: []rqlite.QueryResult{
-				// IsSystemAdmin 返回 count=0
-				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// domain_id 查询返回 domain_id=1
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// IsDomainAdmin 返回 count=0
 				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
 				// created_by 查询返回 200（不等于 userID=100）
@@ -216,6 +216,145 @@ func TestInstancePermissionService_HasDatasourcePermission(t *testing.T) {
 		}
 		if allowed {
 			t.Error("期望无权限记录时拒绝访问")
+		}
+	})
+}
+
+// ===== CheckDatasourceAccess =====
+
+func TestInstancePermissionService_CheckDatasourceAccess(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("同领域沿用实例权限规则", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				// getDatasourceDomainID 返回 domain_id=1
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
+				// IsDomainAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
+				// created_by 查询返回 200（不等于 userID=100）
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(200)}),
+				// 权限 COUNT 查询返回 1
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		allowed, crossDomain, err := svc.CheckDatasourceAccess(ctx, 100, 1, 5, "read")
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if !allowed {
+			t.Error("期望同领域按实例权限规则放行")
+		}
+		if crossDomain {
+			t.Error("同领域访问不应标记为跨领域")
+		}
+	})
+
+	t.Run("跨领域显式授权放行", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				// 数据源属于领域 1
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
+				// 权限 COUNT 查询返回 1（存在显式授权）
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		allowed, crossDomain, err := svc.CheckDatasourceAccess(ctx, 100, 2, 5, "query")
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if !allowed {
+			t.Error("期望跨领域显式授权放行")
+		}
+		if !crossDomain {
+			t.Error("期望标记为跨领域访问")
+		}
+	})
+
+	t.Run("跨领域无授权拒绝", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
+				// 权限 COUNT 查询返回 0
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(0)}),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		allowed, crossDomain, err := svc.CheckDatasourceAccess(ctx, 100, 2, 5, "read")
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if allowed {
+			t.Error("期望跨领域无授权时拒绝访问")
+		}
+		if !crossDomain {
+			t.Error("期望标记为跨领域访问")
+		}
+	})
+
+	t.Run("跨领域写操作直接拒绝", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		allowed, crossDomain, err := svc.CheckDatasourceAccess(ctx, 100, 2, 5, "update")
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if allowed {
+			t.Error("期望跨领域写操作被拒绝")
+		}
+		if !crossDomain {
+			t.Error("期望标记为跨领域访问")
+		}
+	})
+
+	t.Run("跨领域系统管理员放行", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+				// IsSystemAdmin 返回 count=1
+				database.NewQueryResultWithRows([][]interface{}{instanceCountRow(1)}),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		allowed, crossDomain, err := svc.CheckDatasourceAccess(ctx, 100, 2, 5, "download")
+		if err != nil {
+			t.Fatalf("期望无错误，实际: %v", err)
+		}
+		if !allowed {
+			t.Error("期望系统管理员跨领域放行")
+		}
+		if !crossDomain {
+			t.Error("期望标记为跨领域访问")
+		}
+	})
+
+	t.Run("数据源不存在返回错误", func(t *testing.T) {
+		db := &MockDB{
+			QueryResults: []rqlite.QueryResult{
+				database.NewQueryResultWithRows(nil),
+			},
+		}
+		permSvc := NewPermissionService(db, nil)
+		svc := NewInstancePermissionService(db, permSvc)
+		_, _, err := svc.CheckDatasourceAccess(ctx, 100, 2, 999, "read")
+		if !errors.Is(err, ErrInstancePermissionDenied) {
+			t.Fatalf("期望 ErrInstancePermissionDenied，实际: %v", err)
 		}
 	})
 }

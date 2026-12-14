@@ -38,6 +38,13 @@
           <span class="stat-value">{{ uniqueRolesCount }}</span>
           <span class="stat-label">已授权角色</span>
         </div>
+        <!-- 统计 -->
+        <div class="stat-divider"></div>
+        <!-- 统计 -->
+        <div class="stat-item">
+          <span class="stat-value">{{ uniqueDomainsCount }}</span>
+          <span class="stat-label">已授权领域</span>
+        </div>
       </div>
     </div>
 
@@ -68,6 +75,7 @@
         <el-select v-model="filterTarget" placeholder="授权对象" clearable class="filter-select">
           <el-option label="用户" value="user" />
           <el-option label="角色" value="role" />
+          <el-option label="领域" value="domain" />
         </el-select>
       </div>
       <!-- 工具栏右侧 -->
@@ -88,16 +96,17 @@
             <div class="target-cell">
               <!-- 用户 -->
               <div class="target-avatar" :class="row.user_id ? 'user-avatar' : 'role-avatar'">
-                <el-icon :size="16"><component :is="row.user_id ? User : UserFilled" /></el-icon>
+                <el-icon :size="16"><component :is="row.user_id ? User : (row.domain_id ? OfficeBuilding : UserFilled)" /></el-icon>
               </div>
               <!-- 信息 -->
               <div class="target-info">
                 <span class="target-name">
                   <el-tag v-if="row.user_id" size="small" type="success" effect="plain" class="target-tag">用户</el-tag>
+                  <el-tag v-else-if="row.domain_id" size="small" type="warning" effect="plain" class="target-tag">领域</el-tag>
                   <el-tag v-else size="small" type="" effect="plain" class="target-tag">角色</el-tag>
-                  {{ row.user_id ? getUserName(row.user_id) : getRoleName(row.role_id!) }}
+                  {{ row.user_id ? getUserName(row.user_id) : (row.domain_id ? getDomainName(row.domain_id) : getRoleName(row.role_id!)) }}
                 </span>
-                <span class="target-id">ID: {{ row.user_id || row.role_id }}</span>
+                <span class="target-id">ID: {{ row.user_id || row.domain_id || row.role_id }}</span>
               </div>
             </div>
           </template>
@@ -155,7 +164,7 @@
               <el-icon :size="48"><Lock /></el-icon>
             </div>
             <p class="empty-title">暂无权限数据</p>
-            <span class="empty-hint">点击"添加权限"为用户或角色分配数据源访问权限</span>
+            <span class="empty-hint">点击"添加权限"为用户、角色或领域分配数据源访问权限</span>
           </div>
         </template>
       </el-table>
@@ -180,7 +189,7 @@
             </div>
             <div class="section-title">
               <span class="title-text">选择授权对象</span>
-              <span class="title-desc">选择按用户或按角色分配数据源访问权限</span>
+              <span class="title-desc">选择按用户、按角色或按领域分配数据源访问权限</span>
             </div>
           </div>
           <!-- 区块内容 -->
@@ -198,6 +207,12 @@
                     <div class="radio-label">
                       <el-icon :size="14"><UserFilled /></el-icon>
                       <span>按角色</span>
+                    </div>
+                  </el-radio>
+                  <el-radio value="domain" :disabled="assignableDomains.length === 0">
+                    <div class="radio-label">
+                      <el-icon :size="14"><OfficeBuilding /></el-icon>
+                      <span>按领域</span>
                     </div>
                   </el-radio>
                 </el-radio-group>
@@ -239,6 +254,28 @@
                     </div>
                   </el-option>
                 </el-select>
+              </el-form-item>
+              <el-form-item v-if="addForm.target_type === 'domain'" label="选择领域" prop="domain_id">
+                <el-select v-model="addForm.domain_id" placeholder="请选择领域" style="width: 100%" filterable>
+                  <el-option
+                    v-for="d in assignableDomains"
+                    :key="d.id"
+                    :label="d.name"
+                    :value="d.id"
+                  >
+                    <div class="role-select-option">
+                      <div class="role-select-avatar">
+                        <el-icon :size="14"><OfficeBuilding /></el-icon>
+                      </div>
+                      <span class="role-select-name">{{ d.name }}</span>
+                      <span class="role-select-id">ID: {{ d.id }}</span>
+                    </div>
+                  </el-option>
+                </el-select>
+                <div class="perm-hierarchy-hint">
+                  <el-icon :size="14"><Check /></el-icon>
+                  <span>该领域内所有用户可获得此数据源权限；跨领域访问仅只读权限生效</span>
+                </div>
               </el-form-item>
             </el-form>
           </div>
@@ -319,6 +356,7 @@
           <div class="section-body">
             <div class="readonly-target">
               <el-tag v-if="editForm.target_type === 'user'" size="small" type="success" effect="plain">用户</el-tag>
+              <el-tag v-else-if="editForm.target_type === 'domain'" size="small" type="warning" effect="plain">领域</el-tag>
               <el-tag v-else size="small" effect="plain">角色</el-tag>
               <span class="readonly-target-name">{{ editForm.target_name }}</span>
             </div>
@@ -404,17 +442,17 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
   ArrowLeft, Plus, Delete, Lock, Refresh, Search, Connection, User, UserFilled,
-  View, Download, Edit, Setting, Check, Clock
+  View, Download, Edit, Setting, Check, Clock, OfficeBuilding
 } from '@element-plus/icons-vue'
 
 // ==== 业务 API 与工具 ====
 import { datasourceAPI } from '@/api'
 import { isHandledError } from '@/utils/api'
 import { formatErrorMessage } from '@/utils/error'
-import { roleAdminAPI, userAdminAPI } from '@/api/admin'
+import { roleAdminAPI, userAdminAPI, domainAdminAPI } from '@/api/admin'
 import { useAuthStore } from '@/stores/auth'
 import type { DatasourcePermission } from '@/types'
-import type { Role, User as AdminUser } from '@/api/admin'
+import type { Role, User as AdminUser, Domain } from '@/api/admin'
 
 // ==== 路由 / 认证 store ====
 const router = useRouter()
@@ -443,6 +481,15 @@ const roles = ref<Role[]>([])
 /** 可分配的用户列表（根据当前管理员作用域过滤） */
 // ========== 用户/角色数据 ==========
 const users = ref<AdminUser[]>([])
+
+/** 领域列表（用于「按领域」授权；系统管理员可选全部领域） */
+const domains = ref<Domain[]>([])
+
+/** 当前管理员可选择的授权领域：系统管理员可选全部，其他管理员仅本领域 */
+const assignableDomains = computed(() => {
+  if (authStore.isSystemAdmin) return domains.value
+  return domains.value.filter(d => d.id === datasourceDomainId.value)
+})
 
 /** 数据加载中（用于表格 loading 状态） */
 const loading = ref(false)
@@ -476,12 +523,14 @@ const filterTarget = ref<string | null>(null)
 
 /** 新增权限表单数据 */
 const addForm = ref({
-  /** 授权目标类型：user（用户）或 role（角色） */
-  target_type: 'user' as 'user' | 'role',
+  /** 授权目标类型：user（用户）、role（角色）或 domain（领域） */
+  target_type: 'user' as 'user' | 'role' | 'domain',
   /** 被授权的用户 ID（当 target_type === 'user' 时有效） */
   user_id: null as number | null,
   /** 被授权的角色 ID（当 target_type === 'role' 时有效） */
   role_id: null as number | null,
+  /** 被授权的领域 ID（当 target_type === 'domain' 时有效） */
+  domain_id: null as number | null,
   /** 授予的权限类型（read/query/download/update/delete/manage） */
   permission_type: '',
 })
@@ -490,8 +539,8 @@ const addForm = ref({
 const editForm = ref({
   /** 被编辑的权限条目 ID */
   id: 0,
-  /** 目标类型：user 或 role（由原始条目推导） */
-  target_type: 'user' as 'user' | 'role',
+  /** 目标类型：user、role 或 domain（由原始条目推导） */
+  target_type: 'user' as 'user' | 'role' | 'domain',
   /** 目标显示名称（用户 / 角色名），只读展示 */
   target_name: '',
   /** 修改后的权限类型 */
@@ -509,6 +558,8 @@ const validateTarget = (_rule: any, _value: any, callback: any) => {
     callback(new Error('请选择用户'))
   } else if (addForm.value.target_type === 'role' && !addForm.value.role_id) {
     callback(new Error('请选择角色'))
+  } else if (addForm.value.target_type === 'domain' && !addForm.value.domain_id) {
+    callback(new Error('请选择领域'))
   } else {
     callback()
   }
@@ -519,6 +570,7 @@ const addRules: FormRules = {
   target_type: [{ required: true, message: '请选择授权方式', trigger: 'change' }],
   user_id: [{ validator: validateTarget, trigger: 'change' }],
   role_id: [{ validator: validateTarget, trigger: 'change' }],
+  domain_id: [{ validator: validateTarget, trigger: 'change' }],
   permission_type: [{ required: true, message: '请选择权限类型', trigger: 'change' }],
 }
 
@@ -577,6 +629,12 @@ const uniqueRolesCount = computed(() => {
   return roleIds.size
 })
 
+/** 当前权限条目中涉及的唯一领域数量（用于顶部统计） */
+const uniqueDomainsCount = computed(() => {
+  const domainIds = new Set(permissions.value.filter(p => p.domain_id).map(p => p.domain_id))
+  return domainIds.size
+})
+
 /**
  * 根据搜索关键字、权限类型、目标类型筛选权限条目
  * - 搜索匹配：目标用户名 / 角色名 / 权限类型（大小写不敏感）
@@ -588,14 +646,17 @@ const filteredPermissions = computed(() => {
   return permissions.value.filter(p => {
     const targetName = p.user_id
       ? getUserName(p.user_id).toLowerCase()
-      : getRoleName(p.role_id!).toLowerCase()
+      : p.domain_id
+        ? getDomainName(p.domain_id).toLowerCase()
+        : getRoleName(p.role_id!).toLowerCase()
     const matchSearch = !searchQuery.value ||
       targetName.includes(searchQuery.value.toLowerCase()) ||
       p.permission_type.toLowerCase().includes(searchQuery.value.toLowerCase())
     const matchType = !filterType.value || p.permission_type === filterType.value
     const matchTarget = !filterTarget.value ||
       (filterTarget.value === 'user' && p.user_id) ||
-      (filterTarget.value === 'role' && p.role_id)
+      (filterTarget.value === 'role' && p.role_id) ||
+      (filterTarget.value === 'domain' && p.domain_id)
     return matchSearch && matchType && matchTarget
   })
 })
@@ -620,6 +681,16 @@ const getUserName = (userId: number) => {
 const getRoleName = (roleId: number) => {
   const role = roles.value.find((r: Role) => r.id === roleId)
   return role ? role.name : `角色 ${roleId}`
+}
+
+/**
+ * 根据领域 ID 查找领域名称
+ * @param domainId 领域 ID
+ * @returns 领域名称；找不到时返回 `领域 {domainId}`
+ */
+const getDomainName = (domainId: number) => {
+  const domain = domains.value.find((d: Domain) => d.id === domainId)
+  return domain ? domain.name : `领域 ${domainId}`
 }
 
 /**
@@ -784,6 +855,20 @@ const loadUsers = async () => {
   }
 }
 
+/**
+ * 加载可分配的领域列表
+ * - 系统管理员：全部领域，可跨领域授权
+ * - 其他管理员：仅本领域（后端同样会做校验）
+ */
+const loadDomains = async () => {
+  try {
+    const res = await domainAdminAPI.list()
+    domains.value = res.data?.items || []
+  } catch (err: unknown) {
+    // 非系统管理员可能无领域读取权限，静默降级：隐藏「按领域」授权选项
+  }
+}
+
 // ==== 事件处理函数 ====
 
 /**
@@ -793,12 +878,13 @@ const loadUsers = async () => {
 const handleTargetTypeChange = () => {
   addForm.value.user_id = null
   addForm.value.role_id = null
+  addForm.value.domain_id = null
 }
 
 /** 点击「添加权限」按钮：重置表单并打开新增弹窗 */
 // ========== 权限 CRUD ==========
 const handleAddPermission = () => {
-  addForm.value = { target_type: canAssignUser.value ? 'user' : 'role', user_id: null, role_id: null, permission_type: '' }
+  addForm.value = { target_type: canAssignUser.value ? 'user' : 'role', user_id: null, role_id: null, domain_id: null, permission_type: '' }
   addDialogVisible.value = true
 }
 
@@ -809,8 +895,10 @@ const handleAddPermission = () => {
 const handleEditPermission = (row: DatasourcePermission) => {
   editForm.value = {
     id: row.id,
-    target_type: row.user_id ? 'user' : 'role',
-    target_name: row.user_id ? getUserName(row.user_id) : getRoleName(row.role_id!),
+    target_type: row.user_id ? 'user' : (row.domain_id ? 'domain' : 'role'),
+    target_name: row.user_id
+      ? getUserName(row.user_id)
+      : (row.domain_id ? getDomainName(row.domain_id) : getRoleName(row.role_id!)),
     permission_type: row.permission_type,
   }
   editDialogVisible.value = true
@@ -851,11 +939,13 @@ const handleSubmitAdd = async () => {
     if (!valid) return
     submitting.value = true
     try {
-      const data: { role_id?: number; user_id?: number; permission_type: string } = {
+      const data: { role_id?: number; user_id?: number; domain_id?: number; permission_type: string } = {
         permission_type: addForm.value.permission_type,
       }
       if (addForm.value.target_type === 'user') {
         data.user_id = addForm.value.user_id!
+      } else if (addForm.value.target_type === 'domain') {
+        data.domain_id = addForm.value.domain_id!
       } else {
         data.role_id = addForm.value.role_id!
       }
@@ -878,8 +968,10 @@ const handleSubmitAdd = async () => {
  * @param row 被删除的权限条目
  */
 const handleDeletePermission = async (row: DatasourcePermission) => {
-  const targetName = row.user_id ? getUserName(row.user_id) : getRoleName(row.role_id!)
-  const targetType = row.user_id ? '用户' : '角色'
+  const targetName = row.user_id
+    ? getUserName(row.user_id)
+    : (row.domain_id ? getDomainName(row.domain_id) : getRoleName(row.role_id!))
+  const targetType = row.user_id ? '用户' : (row.domain_id ? '领域' : '角色')
   try {
     await ElMessageBox.confirm(
       `确定要删除${targetType} "${targetName}" 的 "${getPermissionLabel(row.permission_type)}" 权限吗？`,
@@ -913,6 +1005,7 @@ onMounted(async () => {
   loadPermissions()
   loadRoles()
   loadUsers()
+  loadDomains()
 })
 </script>
 

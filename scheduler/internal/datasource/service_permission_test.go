@@ -13,20 +13,20 @@ import (
 
 // ==================== GrantPermission ====================
 
-func TestDatasourceService_GrantPermission_RequiresRoleOrUser(t *testing.T) {
+func TestDatasourceService_GrantPermission_RequiresTarget(t *testing.T) {
 	svc := NewDatasourceService(&dsMockDB{}, nil, nil)
 
 	perm := &model.DatasourcePermission{
 		DatasourceID:   1,
 		PermissionType: "query",
-		// RoleID 和 UserID 都为 nil
+		// RoleID、UserID、DomainID 都为 nil
 	}
 
 	err := svc.GrantPermission(context.Background(), perm)
 	if err == nil {
-		t.Fatal("expected error when neither role_id nor user_id is set")
+		t.Fatal("expected error when neither role_id, user_id nor domain_id is set")
 	}
-	if !strings.Contains(err.Error(), "role_id or user_id is required") {
+	if !strings.Contains(err.Error(), "role_id, user_id or domain_id is required") {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
@@ -93,11 +93,33 @@ func TestDatasourceService_GrantPermission_Success_RoleID(t *testing.T) {
 	}
 }
 
+func TestDatasourceService_GrantPermission_Success_DomainID(t *testing.T) {
+	db := &dsMockDB{
+		writeResult: database.NewWriteResult(25, 1),
+	}
+	svc := NewDatasourceService(db, nil, nil)
+
+	domainID := int64(7)
+	perm := &model.DatasourcePermission{
+		DatasourceID:   1,
+		DomainID:       &domainID,
+		PermissionType: "query",
+	}
+
+	err := svc.GrantPermission(context.Background(), perm)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if perm.ID != 25 {
+		t.Errorf("expected ID=25, got %d", perm.ID)
+	}
+}
+
 func TestDatasourceService_GrantPermission_WithIncludedPerms(t *testing.T) {
 	// "manage" 包含所有权限，所以会先删除低级权限
 	db := &dsMockDB{
 		writeResults: []rqlite.WriteResult{
-			database.NewWriteResult(0, 0), // delete 旧权限
+			database.NewWriteResult(0, 0),  // delete 旧权限
 			database.NewWriteResult(30, 1), // insert 新权限
 		},
 	}
